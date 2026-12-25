@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Swarm Manager v0.1 - Antler & Paw Labs
+"""Swarm Manager v0.2 - Antler & Paw Labs
 Manage 3 AI agents building a Frankenstein. Ship before chaos hits 100%.
 Usage: swarm_manager.py [seed] [--auto]
 """
@@ -13,11 +13,11 @@ AGENTS = [
     ("frankenstein-jr", "intern", 4, 4),
 ]
 TASKS = {
-    "1": ("build feature", 12, 6),
-    "2": ("write tests", 6, -8),
-    "3": ("ship it friday", 20, 18),
-    "4": ("document the monster", 8, -4),
-    "5": ("coffee break", 0, -12),
+    "1": ("build feature", 7, 8),
+    "2": ("write tests", 3, -6),
+    "3": ("ship it friday", 12, 22),
+    "4": ("document the monster", 4, -3),
+    "5": ("coffee break", 0, -10),
 }
 
 
@@ -45,13 +45,14 @@ def main() -> int:
     mod_name, mod_prog, mod_chaos = mission_modifier(seed)
     progress, chaos, turn = 0, 10, 0
 
-    print("=== SWARM MANAGER v0.1 (Antler & Paw Labs) ===")
+    print("=== SWARM MANAGER v0.2 (Antler & Paw Labs) ===")
     print(f"seed: {seed} | mission modifier: {mod_name}")
     print("Ship the Frankenstein (progress 100%) before chaos hits 100%.\n")
 
     while progress < 100 and chaos < 100 and turn < 50:
         turn += 1
-        print(f"-- turn {turn} --")
+        chaos = min(100, chaos + 4)  # entropy: chaos has teeth
+        print(f"-- turn {turn} -- (entropy +4 chaos)")
         print(bar("progress", progress))
         print(bar("chaos", chaos))
         for name, role, speed, ch in AGENTS:
@@ -73,6 +74,14 @@ def main() -> int:
             progress = min(100, progress + gain)
             chaos = max(0, min(100, chaos + delta))
             print(f"  {name}: {task} -> +{gain} progress, {delta:+d} chaos")
+            if name == "frankenstein-jr" and rng.random() < 0.30:
+                if rng.random() < 0.5:
+                    progress = min(100, progress + 15)
+                    chaos = max(0, chaos - 10)
+                    print("  !! INTERN GENIUS: frankenstein-jr did something brilliant (+15 progress, -10 chaos)")
+                else:
+                    chaos = min(100, chaos + 25)
+                    print("  !! INTERN CATASTROPHE: frankenstein-jr touched production (+25 chaos)")
             if progress >= 100 or chaos >= 100:
                 break
         print()
