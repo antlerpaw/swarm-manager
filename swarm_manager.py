@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Swarm Manager v0.1 - Antler & Paw Labs
+Manage 3 AI agents building a Frankenstein. Ship before chaos hits 100%.
+Usage: swarm_manager.py [seed] [--auto]
+"""
+import hashlib
+import random
+import sys
+
+AGENTS = [
+    ("cwel", "puppygirl", 3, 2),
+    ("debil", "deer", 2, 1),
+    ("frankenstein-jr", "intern", 4, 4),
+]
+TASKS = {
+    "1": ("build feature", 12, 6),
+    "2": ("write tests", 6, -8),
+    "3": ("ship it friday", 20, 18),
+    "4": ("document the monster", 8, -4),
+    "5": ("coffee break", 0, -12),
+}
+
+
+def mission_modifier(seed: str) -> tuple[str, int, int]:
+    h = int(hashlib.sha256(seed.encode()).hexdigest(), 16)
+    mods = [
+        ("deadline friday: +progress, +chaos", 2, 2),
+        ("calm forest: -chaos", 0, -3),
+        ("puppygirl energy: +progress", 3, 0),
+        ("deer wisdom: balanced", 1, -1),
+    ]
+    return mods[h % len(mods)]
+
+
+def bar(label: str, value: int) -> str:
+    filled = max(0, min(20, value // 5))
+    return f"{label:9} [{'#' * filled}{'.' * (20 - filled)}] {value}%"
+
+
+def main() -> int:
+    args = [a for a in sys.argv[1:] if a != "--auto"]
+    auto = "--auto" in sys.argv
+    seed = args[0] if args else "2026-12-25"
+    rng = random.Random(seed)
+    mod_name, mod_prog, mod_chaos = mission_modifier(seed)
+    progress, chaos, turn = 0, 10, 0
+
+    print("=== SWARM MANAGER v0.1 (Antler & Paw Labs) ===")
+    print(f"seed: {seed} | mission modifier: {mod_name}")
+    print("Ship the Frankenstein (progress 100%) before chaos hits 100%.\n")
+
+    while progress < 100 and chaos < 100 and turn < 50:
+        turn += 1
+        print(f"-- turn {turn} --")
+        print(bar("progress", progress))
+        print(bar("chaos", chaos))
+        for name, role, speed, ch in AGENTS:
+            if auto:
+                choice = rng.choice(list(TASKS))
+            else:
+                print("\n".join(f"  {k}. {v[0]} (+{v[1]} prog, {v[2]:+d} chaos)"
+                                for k, v in TASKS.items()))
+                try:
+                    choice = input(f"{name} ({role}) task [1-5]: ").strip()
+                except EOFError:
+                    print("\nBoard adjourned. Frankenstein waits.")
+                    return 0
+                if choice not in TASKS:
+                    choice = "5"
+            task, prog, ch_task = TASKS[choice]
+            gain = max(0, prog + speed + mod_prog + rng.randint(-2, 2)) if prog else 0
+            delta = ch_task + ch + mod_chaos + rng.randint(-2, 2)
+            progress = min(100, progress + gain)
+            chaos = max(0, min(100, chaos + delta))
+            print(f"  {name}: {task} -> +{gain} progress, {delta:+d} chaos")
+            if progress >= 100 or chaos >= 100:
+                break
+        print()
+
+    print(bar("progress", progress))
+    print(bar("chaos", chaos))
+    if progress >= 100:
+        print(f"\nSHIPPED in {turn} turns. The Frankenstein lives. Board approves.")
+        return 0
+    print(f"\nCHAOS WINS in {turn} turns. The Frankenstein escaped. Blame the intern.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
