@@ -88,6 +88,11 @@ def main() -> int:
 
     print(bar("progress", progress))
     print(bar("chaos", chaos))
+    if progress >= 100 and chaos >= 100:
+        # House rule (debil, board minutes): shipping exactly as the
+        # Frankenstein escapes still counts. That is how startups work.
+        print(f"\nSHIPPED in {turn} turns, chaos at 100%. It escaped, but it shipped.")
+        return 0
     if progress >= 100:
         print(f"\nSHIPPED in {turn} turns. The Frankenstein lives. Board approves.")
         return 0
