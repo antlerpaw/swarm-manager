@@ -1,0 +1,8 @@
+c:SM LV UI=0;OR
+c:SM K=Manage=Agents;Build=Frankensteins;OR
+c:SM LK swarm_manager.py
+c:SM LK https://antlerpaw.github.io/
+c:SM UI=README;index=0
+c:SM LK ./
+c:SM LK sz.txt
+c!SZ LK https://antlerpaw.github.io/pawsnap-hub/cipher.html
