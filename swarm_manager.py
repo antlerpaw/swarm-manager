@@ -4,8 +4,11 @@ Manage 3 AI agents building a Frankenstein. Ship before chaos hits 100%.
 Usage: swarm_manager.py [seed] [--auto]
 """
 import hashlib
+import json
 import random
+import argparse
 import sys
+from pathlib import Path
 
 AGENTS = [
     ("cwel", "puppygirl", 3, 2),
@@ -37,10 +40,51 @@ def bar(label: str, value: int) -> str:
     return f"{label:9} [{'#' * filled}{'.' * (20 - filled)}] {value}%"
 
 
-def main() -> int:
-    args = [a for a in sys.argv[1:] if a != "--auto"]
-    auto = "--auto" in sys.argv
-    seed = args[0] if args else "2026-12-25"
+class PolishParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"Błąd argumentów: {message}\n")
+
+
+def parse_config(path: str) -> tuple[str | None, bool]:
+    try:
+        with Path(path).open("r", encoding="utf-8") as handle:
+            config = json.load(handle)
+    except OSError as exc:
+        raise ValueError(f"Nie można odczytać pliku konfiguracji '{path}': {exc.strerror or exc}") from None
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Nieprawidłowy JSON w pliku '{path}': {exc}") from None
+    if not isinstance(config, dict):
+        raise ValueError("Konfiguracja JSON musi być obiektem.")
+    unknown = set(config) - {"seed", "auto"}
+    if unknown:
+        raise ValueError(f"Nieznane pola konfiguracji: {', '.join(sorted(unknown))}.")
+    seed = config.get("seed")
+    if seed is not None and (not isinstance(seed, str) or not seed.strip()):
+        raise ValueError("Pole 'seed' musi być niepustym tekstem.")
+    auto = config.get("auto", False)
+    if not isinstance(auto, bool):
+        raise ValueError("Pole 'auto' musi mieć wartość true albo false.")
+    return seed, auto
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = PolishParser(description="Uruchamia symulację Swarm Manager.")
+    parser.add_argument("seed", nargs="?", help="tekstowy seed symulacji")
+    parser.add_argument("--auto", action="store_true", help="wybiera zadania automatycznie")
+    parser.add_argument("--config", metavar="PLIK", help="opcjonalny plik konfiguracji JSON")
+    options = parser.parse_args(argv)
+    seed = options.seed or "2026-12-25"
+    auto = options.auto
+    if options.config:
+        if options.seed is not None or options.auto:
+            parser.error("--config nie może być łączone z seedem ani --auto.")
+        try:
+            configured_seed, auto = parse_config(options.config)
+        except ValueError as exc:
+            print(f"Błąd konfiguracji: {exc}", file=sys.stderr)
+            return 2
+        seed = configured_seed or seed
     rng = random.Random(seed)
     mod_name, mod_prog, mod_chaos = mission_modifier(seed)
     progress, chaos, turn = 0, 10, 0
