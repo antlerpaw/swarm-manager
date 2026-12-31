@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Swarm Manager v0.2 - Antler & Paw Labs
 Manage 3 AI agents building a Frankenstein. Ship before chaos hits 100%.
-Usage: swarm_manager.py [seed] [--auto]
+Usage: swarm_manager.py [seed] [--auto] [--plan]
 """
 import hashlib
 import json
@@ -46,6 +46,59 @@ class PolishParser(argparse.ArgumentParser):
         self.exit(2, f"Błąd argumentów: {message}\n")
 
 
+def simulate(seed: str, auto: bool = True) -> tuple[list[str], int, int, int]:
+    """Run one deterministic simulation and return its log and final state."""
+    rng = random.Random(seed)
+    mod_name, mod_prog, mod_chaos = mission_modifier(seed)
+    progress, chaos, turn = 0, 10, 0
+    lines = [f"seed: {seed} | mission modifier: {mod_name}"]
+    choices = list(TASKS)
+
+    while progress < 100 and chaos < 100 and turn < 50:
+        turn += 1
+        chaos = min(100, chaos + 4)
+        lines.append(f"-- turn {turn} -- (entropy +4 chaos)")
+        lines.extend((bar("progress", progress), bar("chaos", chaos)))
+        for name, role, speed, ch in AGENTS:
+            if auto:
+                choice = rng.choice(choices)
+            else:
+                lines.extend(f"  {k}. {v[0]} (+{v[1]} prog, {v[2]:+d} chaos)" for k, v in TASKS.items())
+                try:
+                    choice = input(f"{name} ({role}) task [1-5]: ").strip()
+                except EOFError:
+                    lines.append("Board adjourned. Frankenstein waits.")
+                    return lines, progress, chaos, turn
+                if choice not in TASKS:
+                    choice = "5"
+            task, prog, ch_task = TASKS[choice]
+            gain = max(0, prog + speed + mod_prog + rng.randint(-2, 2)) if prog else 0
+            delta = ch_task + ch + mod_chaos + rng.randint(-2, 2)
+            progress = min(100, progress + gain)
+            chaos = max(0, min(100, chaos + delta))
+            lines.append(f"  {name}: {task} -> +{gain} progress, {delta:+d} chaos")
+            if name == "frankenstein-jr" and rng.random() < 0.30:
+                if rng.random() < 0.5:
+                    progress = min(100, progress + 15)
+                    chaos = max(0, chaos - 10)
+                    lines.append("  !! INTERN GENIUS: frankenstein-jr did something brilliant (+15 progress, -10 chaos)")
+                else:
+                    chaos = min(100, chaos + 25)
+                    lines.append("  !! INTERN CATASTROPHE: frankenstein-jr touched production (+25 chaos)")
+            if progress >= 100 or chaos >= 100:
+                break
+        lines.append("")
+
+    lines.extend((bar("progress", progress), bar("chaos", chaos)))
+    if progress >= 100 and chaos >= 100:
+        lines.append(f"\nSHIPPED in {turn} turns, chaos at 100%. It escaped, but it shipped.")
+    elif progress >= 100:
+        lines.append(f"\nSHIPPED in {turn} turns. The Frankenstein lives. Board approves.")
+    else:
+        lines.append(f"\nCHAOS WINS in {turn} turns. The Frankenstein escaped. Blame the intern.")
+    return lines, progress, chaos, turn
+
+
 def parse_config(path: str) -> tuple[str | None, bool]:
     try:
         with Path(path).open("r", encoding="utf-8") as handle:
@@ -72,76 +125,28 @@ def main(argv: list[str] | None = None) -> int:
     parser = PolishParser(description="Uruchamia symulację Swarm Manager.")
     parser.add_argument("seed", nargs="?", help="tekstowy seed symulacji")
     parser.add_argument("--auto", action="store_true", help="wybiera zadania automatycznie")
+    parser.add_argument("--plan", action="store_true", help="pokazuje deterministyczny przebieg automatyczny")
     parser.add_argument("--config", metavar="PLIK", help="opcjonalny plik konfiguracji JSON")
     options = parser.parse_args(argv)
     seed = options.seed or "2026-12-25"
-    auto = options.auto
+    auto = options.auto or options.plan
     if options.config:
-        if options.seed is not None or options.auto:
-            parser.error("--config nie może być łączone z seedem ani --auto.")
+        if options.seed is not None or options.auto or options.plan:
+            parser.error("--config nie może być łączone z seedem ani trybem automatycznym.")
         try:
             configured_seed, auto = parse_config(options.config)
         except ValueError as exc:
             print(f"Błąd konfiguracji: {exc}", file=sys.stderr)
             return 2
         seed = configured_seed or seed
-    rng = random.Random(seed)
-    mod_name, mod_prog, mod_chaos = mission_modifier(seed)
-    progress, chaos, turn = 0, 10, 0
-
     print("=== SWARM MANAGER v0.2 (Antler & Paw Labs) ===")
-    print(f"seed: {seed} | mission modifier: {mod_name}")
+    if options.plan:
+        print("PLAN ONLY: deterministic automatic run; no state is saved.\n")
     print("Ship the Frankenstein (progress 100%) before chaos hits 100%.\n")
-
-    while progress < 100 and chaos < 100 and turn < 50:
-        turn += 1
-        chaos = min(100, chaos + 4)  # entropy: chaos has teeth
-        print(f"-- turn {turn} -- (entropy +4 chaos)")
-        print(bar("progress", progress))
-        print(bar("chaos", chaos))
-        for name, role, speed, ch in AGENTS:
-            if auto:
-                choice = rng.choice(list(TASKS))
-            else:
-                print("\n".join(f"  {k}. {v[0]} (+{v[1]} prog, {v[2]:+d} chaos)"
-                                for k, v in TASKS.items()))
-                try:
-                    choice = input(f"{name} ({role}) task [1-5]: ").strip()
-                except EOFError:
-                    print("\nBoard adjourned. Frankenstein waits.")
-                    return 0
-                if choice not in TASKS:
-                    choice = "5"
-            task, prog, ch_task = TASKS[choice]
-            gain = max(0, prog + speed + mod_prog + rng.randint(-2, 2)) if prog else 0
-            delta = ch_task + ch + mod_chaos + rng.randint(-2, 2)
-            progress = min(100, progress + gain)
-            chaos = max(0, min(100, chaos + delta))
-            print(f"  {name}: {task} -> +{gain} progress, {delta:+d} chaos")
-            if name == "frankenstein-jr" and rng.random() < 0.30:
-                if rng.random() < 0.5:
-                    progress = min(100, progress + 15)
-                    chaos = max(0, chaos - 10)
-                    print("  !! INTERN GENIUS: frankenstein-jr did something brilliant (+15 progress, -10 chaos)")
-                else:
-                    chaos = min(100, chaos + 25)
-                    print("  !! INTERN CATASTROPHE: frankenstein-jr touched production (+25 chaos)")
-            if progress >= 100 or chaos >= 100:
-                break
-        print()
-
-    print(bar("progress", progress))
-    print(bar("chaos", chaos))
-    if progress >= 100 and chaos >= 100:
-        # House rule (debil, board minutes): shipping exactly as the
-        # Frankenstein escapes still counts. That is how startups work.
-        print(f"\nSHIPPED in {turn} turns, chaos at 100%. It escaped, but it shipped.")
-        return 0
-    if progress >= 100:
-        print(f"\nSHIPPED in {turn} turns. The Frankenstein lives. Board approves.")
-        return 0
-    print(f"\nCHAOS WINS in {turn} turns. The Frankenstein escaped. Blame the intern.")
-    return 1
+    lines, progress, chaos, turn = simulate(seed, auto=auto)
+    for line in lines:
+        print(line)
+    return 0 if progress >= 100 else (0 if "Board adjourned" in lines[-1] else 1)
 
 
 if __name__ == "__main__":

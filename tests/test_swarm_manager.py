@@ -7,6 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from swarm_manager import simulate
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
 
@@ -26,6 +30,24 @@ class SwarmManagerCliTests(unittest.TestCase):
         self.assertIn("SHIPPED", result.stdout)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
+
+    def test_plan_is_reproducible_and_reports_outcome(self):
+        first = self.run_cli("known-seed", "--plan")
+        second = self.run_cli("known-seed", "--plan")
+        self.assertEqual(first.returncode, second.returncode)
+        self.assertEqual(first.stdout, second.stdout)
+        self.assertIn("PLAN ONLY", first.stdout)
+        self.assertIn("seed: known-seed", first.stdout)
+        self.assertRegex(first.stdout, r"(?:SHIPPED|CHAOS WINS) in \d+ turns")
+
+    def test_plan_matches_automatic_simulation_log(self):
+        plan = self.run_cli("known-seed", "--plan")
+        lines, progress, chaos, turn = simulate("known-seed")
+        expected = "=== SWARM MANAGER v0.2 (Antler & Paw Labs) ===\nPLAN ONLY: deterministic automatic run; no state is saved.\n\nShip the Frankenstein (progress 100%) before chaos hits 100%.\n\n" + "\n".join(lines) + "\n"
+        self.assertEqual(plan.stdout, expected)
+        self.assertLessEqual(progress, 100)
+        self.assertLessEqual(chaos, 100)
+        self.assertLessEqual(turn, 50)
 
     def test_valid_json_config_success(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -85,6 +107,14 @@ class SwarmManagerCliTests(unittest.TestCase):
             path = Path(directory) / "config.json"
             path.write_text('{"auto": true}', encoding="utf-8")
             result = self.run_cli("--config", str(path), "--auto")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("nie może być łączone", result.stderr)
+
+    def test_config_cannot_mix_with_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text('{"auto": true}', encoding="utf-8")
+            result = self.run_cli("--config", str(path), "--plan")
         self.assertEqual(result.returncode, 2)
         self.assertIn("nie może być łączone", result.stderr)
 

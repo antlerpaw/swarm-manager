@@ -5,3 +5,7 @@
 🏠 Antler & Paw Labs home: https://antlerpaw.github.io/
 
 Swarm manager for Antler & Paw Labs agent projects.
+
+Run `python3 swarm_manager.py --auto` for an automatic simulation. Use
+`python3 swarm_manager.py my-seed --plan` to print a reproducible automatic
+run for that seed without prompting or saving state.
