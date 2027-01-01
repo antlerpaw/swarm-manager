@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import critical_path_report, dependency_report, simulate, validate_plan
+from swarm_manager import critical_path_report, dependency_report, resource_schedule_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -223,6 +223,34 @@ class SwarmManagerCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("Ścieżka krytyczna: 5 jednostek.", result.stdout)
         self.assertIn("Zadanie ship: czas 2, ES 3, EF 5, LS 3, LF 5, zapas 0.", result.stdout)
+
+    def test_resource_schedule_serializes_shared_resources_and_agents(self):
+        plan = {"tasks": [
+            {"id": "a", "agent": "x", "resources": ["repo"], "duration": 3},
+            {"id": "b", "agent": "y", "resources": ["repo"], "duration": 2},
+            {"id": "c", "agent": "x", "resources": ["ci"], "duration": 1},
+            {"id": "d", "agent": "z", "depends_on": ["a"], "duration": 2},
+        ]}
+        report, errors = resource_schedule_report(plan)
+        self.assertEqual(errors, [])
+        self.assertEqual(report[0], "Harmonogram zasobów: 4 zadań, 5 jednostek.")
+        self.assertIn("Zadanie a: start 0, koniec 3, agent x, zasoby repo.", report)
+        self.assertIn("Zadanie b: start 3, koniec 5, agent y, zasoby repo.", report)
+        self.assertIn("Zadanie c: start 3, koniec 4, agent x, zasoby ci.", report)
+        self.assertIn("Zadanie d: start 3, koniec 5, agent z, zasoby —.", report)
+
+    def test_resource_schedule_cli(self):
+        plan = {"tasks": [
+            {"id": "build", "agent": "x", "resources": ["repo"], "duration": 2},
+            {"id": "ship", "agent": "y", "depends_on": ["build"], "duration": 1},
+        ]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            result = self.run_cli("--schedule", str(path))
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Harmonogram zasobów: 2 zadań, 3 jednostek.", result.stdout)
+        self.assertIn("Zadanie ship: start 2, koniec 3", result.stdout)
 
     def test_validate_plan_cli(self):
         with tempfile.TemporaryDirectory() as directory:

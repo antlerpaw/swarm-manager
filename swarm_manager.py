@@ -219,6 +219,46 @@ def critical_path_report(plan: object) -> tuple[list[str], list[str]]:
     return report, []
 
 
+def resource_schedule_report(plan: object) -> tuple[list[str], list[str]]:
+    """Schedule tasks at the earliest feasible time with exclusive agents/resources."""
+    _, errors = validate_plan(plan)
+    # This report resolves collisions in time, so resource conflicts are inputs
+    # to schedule rather than validation failures. Keep all structural errors.
+    errors = [error for error in errors if not error.startswith("Konflikt zasobu ")]
+    if errors:
+        return [], errors
+    by_id = {task["id"]: task for task in plan["tasks"]}
+    remaining = set(by_id)
+    finish: dict[str, int | float] = {}
+    reservations: list[tuple[int | float, int | float, str, str]] = []
+    starts: dict[str, int | float] = {}
+    while remaining:
+        ready = sorted(task_id for task_id in remaining
+                       if all(dep in finish for dep in by_id[task_id].get("depends_on", [])))
+        for task_id in ready:
+            task = by_id[task_id]
+            duration = task.get("duration", 1)
+            resources = set(task.get("resources", [])) | {f"agent:{task['agent']}"}
+            start = max((finish[dep] for dep in task.get("depends_on", [])), default=0)
+            while True:
+                conflicts = [(end, used) for begin, end, used, _ in reservations
+                             if used in resources and start < end and start + duration > begin]
+                if not conflicts:
+                    break
+                start = min(end for end, _ in conflicts)
+            starts[task_id] = start
+            finish[task_id] = start + duration
+            reservations.extend((start, finish[task_id], resource, task_id) for resource in resources)
+            remaining.remove(task_id)
+    project = max(finish.values())
+    fmt = lambda value: str(int(value)) if value == int(value) else str(value)
+    report = [f"Harmonogram zasobów: {len(by_id)} zadań, {fmt(project)} jednostek."]
+    report.extend(f"Zadanie {task_id}: start {fmt(starts[task_id])}, koniec {fmt(finish[task_id])}, "
+                  f"agent {by_id[task_id]['agent']}, zasoby {', '.join(by_id[task_id].get('resources', [])) or '—'}."
+                  for task_id in sorted(by_id, key=lambda item: (starts[item], item)))
+    return report, []
+
+
 def read_plan(path: str) -> dict:
     """Load a plan file and reject malformed JSON with a concise message."""
     try:
@@ -345,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate-plan", metavar="PLIK", help="waliduje plan zadań JSON i drukuje dry-run")
     parser.add_argument("--dependencies", metavar="PLIK", help="raportuje zależności, cykle i kolejność topologiczną")
     parser.add_argument("--critical-path", metavar="PLIK", help="raportuje ścieżkę krytyczną i zapas zadań")
+    parser.add_argument("--schedule", metavar="PLIK", help="układa zadania w czasie z wyłącznością agentów i zasobów")
     parser.add_argument("--export-plan", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="waliduje i zapisuje plan jako sformatowany JSON")
     options = parser.parse_args(argv)
     if options.export_plan:
@@ -385,6 +426,18 @@ def main(argv: list[str] | None = None) -> int:
         try:
             plan = read_plan(options.critical_path)
             report, errors = critical_path_report(plan)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
+    if options.schedule:
+        try:
+            plan = read_plan(options.schedule)
+            report, errors = resource_schedule_report(plan)
         except ValueError as exc:
             print(f"Błąd planu: {exc}", file=sys.stderr)
             return 2
