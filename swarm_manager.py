@@ -219,6 +219,62 @@ def critical_path_report(plan: object) -> tuple[list[str], list[str]]:
     return report, []
 
 
+def delay_report(plan: object, task_id: str, days: object) -> tuple[list[str], list[str]]:
+    """Simulate a delay to one task and report schedule movement."""
+    _, errors = validate_plan(plan)
+    if errors:
+        return [], errors
+    if task_id not in {task["id"] for task in plan["tasks"]}:
+        return [], [f"Nieznane zadanie '{task_id}'."]
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or days < 0:
+        return [], ["Opóźnienie musi być nieujemną liczbą."]
+    by_id = {task["id"]: task for task in plan["tasks"]}
+
+    def schedule(extra: int | float) -> tuple[list[str], dict[str, int | float], dict[str, int | float], int | float, list[str]]:
+        children: dict[str, list[str]] = defaultdict(list)
+        indegree = {key: len(value.get("depends_on", [])) for key, value in by_id.items()}
+        for key, value in by_id.items():
+            for dep in value.get("depends_on", []):
+                children[dep].append(key)
+        ready = sorted(key for key, count in indegree.items() if count == 0)
+        order: list[str] = []
+        starts: dict[str, int | float] = {}
+        finishes: dict[str, int | float] = {}
+        while ready:
+            key = ready.pop(0)
+            starts[key] = max((finishes[dep] for dep in by_id[key].get("depends_on", [])), default=0)
+            if key == task_id:
+                starts[key] += extra
+            finishes[key] = starts[key] + by_id[key].get("duration", 1)
+            order.append(key)
+            for child in sorted(children[key]):
+                indegree[child] -= 1
+                if indegree[child] == 0:
+                    ready.append(child)
+                    ready.sort()
+        if len(order) != len(by_id):
+            return [], {}, {}, 0, ["Wykryto cykl zależności między zadaniami."]
+        return order, starts, finishes, max(finishes.values()), []
+
+    order, before, before_finish, old_end, errors = schedule(0)
+    if errors:
+        return [], errors
+    _, after, after_finish, new_end, errors = schedule(days)
+    if errors:
+        return [], errors
+    fmt = lambda value: str(int(value)) if value == int(value) else str(value)
+    report = [f"Symulacja opóźnienia zadania {task_id}: {fmt(days)} jednostek.",
+              f"Projekt: {fmt(old_end)} → {fmt(new_end)} jednostek (wydłużenie {fmt(new_end - old_end)})."]
+    report.extend(f"Zadanie {key}: start {fmt(before[key])} → {fmt(after[key])}, "
+                  f"koniec {fmt(before_finish[key])} → {fmt(after_finish[key])}, "
+                  f"przesunięcie {fmt(after[key] - before[key])}."
+                  for key in sorted(order) if after[key] != before[key])
+    report.append("Ścieżka krytyczna po opóźnieniu:")
+    critical, _ = critical_path_report({"tasks": [dict(task, duration=task.get("duration", 1) + (days if task["id"] == task_id else 0)) for task in plan["tasks"]]})
+    report.extend(critical)
+    return report, []
+
+
 def resource_schedule_report(plan: object) -> tuple[list[str], list[str]]:
     """Schedule tasks at the earliest feasible time with exclusive agents/resources."""
     _, errors = validate_plan(plan)
@@ -386,6 +442,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dependencies", metavar="PLIK", help="raportuje zależności, cykle i kolejność topologiczną")
     parser.add_argument("--critical-path", metavar="PLIK", help="raportuje ścieżkę krytyczną i zapas zadań")
     parser.add_argument("--schedule", metavar="PLIK", help="układa zadania w czasie z wyłącznością agentów i zasobów")
+    parser.add_argument("--delay", nargs=3, metavar=("PLIK", "ZADANIE", "DNI"), help="symuluje opóźnienie zadania")
     parser.add_argument("--export-plan", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="waliduje i zapisuje plan jako sformatowany JSON")
     options = parser.parse_args(argv)
     if options.export_plan:
@@ -438,6 +495,23 @@ def main(argv: list[str] | None = None) -> int:
         try:
             plan = read_plan(options.schedule)
             report, errors = resource_schedule_report(plan)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
+    if options.delay:
+        source, task_id, raw_days = options.delay
+        try:
+            plan = read_plan(source)
+            try:
+                days = float(raw_days)
+            except ValueError:
+                days = None
+            report, errors = delay_report(plan, task_id, days)
         except ValueError as exc:
             print(f"Błąd planu: {exc}", file=sys.stderr)
             return 2

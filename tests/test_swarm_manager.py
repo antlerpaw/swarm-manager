@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import critical_path_report, dependency_report, resource_schedule_report, simulate, validate_plan
+from swarm_manager import critical_path_report, dependency_report, delay_report, resource_schedule_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -251,6 +251,51 @@ class SwarmManagerCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("Harmonogram zasobów: 2 zadań, 3 jednostek.", result.stdout)
         self.assertIn("Zadanie ship: start 2, koniec 3", result.stdout)
+
+    def test_delay_has_no_project_impact_when_parallel_task_has_slack(self):
+        plan = {"tasks": [
+            {"id": "long", "agent": "x", "duration": 5},
+            {"id": "short", "agent": "y", "duration": 2},
+        ]}
+        report, errors = delay_report(plan, "short", 2)
+        self.assertEqual(errors, [])
+        self.assertIn("Projekt: 5 → 5 jednostek (wydłużenie 0).", report)
+        self.assertIn("przesunięcie 2.", "\n".join(report))
+
+    def test_delay_extends_project_on_critical_task(self):
+        report, errors = delay_report({"tasks": [{"id": "a", "agent": "x", "duration": 3}]}, "a", 2)
+        self.assertEqual(errors, [])
+        self.assertIn("Projekt: 3 → 5 jednostek (wydłużenie 2).", report)
+
+    def test_delay_cascades_to_dependents(self):
+        plan = {"tasks": [{"id": "a", "agent": "x", "duration": 2},
+                          {"id": "b", "agent": "y", "duration": 1, "depends_on": ["a"]},
+                          {"id": "c", "agent": "z", "duration": 1, "depends_on": ["b"]}]}
+        report, errors = delay_report(plan, "a", 3)
+        self.assertEqual(errors, [])
+        self.assertEqual(sum("przesunięcie 3." in line for line in report), 3)
+
+    def test_delay_rejects_unknown_task_and_bad_delay(self):
+        plan = {"tasks": [{"id": "a", "agent": "x"}]}
+        self.assertIn("Nieznane zadanie", delay_report(plan, "missing", 1)[1][0])
+        for value in [-1, "x", True]:
+            self.assertIn("nieujemną liczbą", delay_report(plan, "a", value)[1][0])
+
+    def test_delay_rejects_missing_dependency_and_cycle(self):
+        _, missing = delay_report({"tasks": [{"id": "a", "agent": "x", "depends_on": ["lost"]}]}, "a", 1)
+        self.assertTrue(any("brak zależności" in error for error in missing))
+        cycle = {"tasks": [{"id": "a", "agent": "x", "depends_on": ["b"]},
+                           {"id": "b", "agent": "y", "depends_on": ["a"]}]}
+        _, errors = delay_report(cycle, "a", 1)
+        self.assertTrue(any("cykl" in error for error in errors))
+
+    def test_delay_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps({"tasks": [{"id": "build", "agent": "x", "duration": 2}]}), encoding="utf-8")
+            result = self.run_cli("--delay", str(path), "build", "1.5")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Projekt: 2 → 3.5 jednostek", result.stdout)
 
     def test_validate_plan_cli(self):
         with tempfile.TemporaryDirectory() as directory:

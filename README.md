@@ -22,3 +22,8 @@ to calculate the longest dependency chain, project duration, early/late start
 and finish times, and slack per task. Task `duration` is a positive number and
 defaults to 1. The `sz.html` page offers both reports locally; selected files
 stay in the browser.
+
+Simulate delaying one task with `python3 swarm_manager.py --delay plan.json
+TASK_ID DAYS`. The report compares start and finish times, lists moved tasks,
+shows the project extension, and includes the critical path for the delayed
+schedule. Delays must be nonnegative numbers.
