@@ -115,6 +115,21 @@ def validate_plan(plan: object) -> tuple[list[str], list[str]]:
     return report, errors
 
 
+def read_plan(path: str) -> dict:
+    """Load a plan file and reject malformed JSON with a concise message."""
+    try:
+        with Path(path).open("r", encoding="utf-8") as handle:
+            plan = json.load(handle)
+    except OSError as exc:
+        raise ValueError(f"Nie można odczytać pliku planu '{path}': {exc.strerror or exc}") from None
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Nieprawidłowy JSON w pliku planu '{path}': {exc}") from None
+    _, errors = validate_plan(plan)
+    if errors:
+        raise ValueError("Plan zawiera błędy:\n- " + "\n- ".join(errors))
+    return plan
+
+
 def mission_modifier(seed: str) -> tuple[str, int, int]:
     h = int(hashlib.sha256(seed.encode()).hexdigest(), 16)
     mods = [
@@ -224,14 +239,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", action="store_true", help="pokazuje deterministyczny przebieg automatyczny")
     parser.add_argument("--config", metavar="PLIK", help="opcjonalny plik konfiguracji JSON")
     parser.add_argument("--validate-plan", metavar="PLIK", help="waliduje plan zadań JSON i drukuje dry-run")
+    parser.add_argument("--export-plan", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="waliduje i zapisuje plan jako sformatowany JSON")
     options = parser.parse_args(argv)
+    if options.export_plan:
+        source, destination = options.export_plan
+        try:
+            plan = read_plan(source)
+            Path(destination).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except (ValueError, OSError) as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        print(f"Zapisano poprawny plan ({len(plan['tasks'])} zadań) do: {destination}")
+        return 0
     if options.validate_plan:
         try:
-            with Path(options.validate_plan).open("r", encoding="utf-8") as handle:
-                plan = json.load(handle)
+            plan = read_plan(options.validate_plan)
             report, errors = validate_plan(plan)
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-            print(f"Błąd planu: nie można odczytać poprawnego JSON: {exc}", file=sys.stderr)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
             return 2
         for line in report:
             print(line)

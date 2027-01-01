@@ -166,6 +166,33 @@ class SwarmManagerCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("Fala 1: build", result.stdout)
 
+    def test_export_plan_validates_and_round_trips_json(self):
+        plan = {"tasks": [
+            {"id": "build", "agent": "cwel", "resources": ["repo"]},
+            {"id": "tests", "agent": "deer", "depends_on": ["build"]},
+        ]}
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.json"
+            destination = Path(directory) / "export.json"
+            source.write_text(json.dumps(plan), encoding="utf-8")
+            result = self.run_cli("--export-plan", str(source), str(destination))
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("Zapisano poprawny plan (2 zadań)", result.stdout)
+            self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), plan)
+            validated = self.run_cli("--validate-plan", str(destination))
+        self.assertEqual(validated.returncode, 0)
+        self.assertIn("Fala 2: tests", validated.stdout)
+
+    def test_export_plan_rejects_invalid_input_without_creating_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.json"
+            destination = Path(directory) / "export.json"
+            source.write_text(json.dumps({"tasks": [{"id": "a", "agent": "cwel", "depends_on": ["missing"]}]}), encoding="utf-8")
+            result = self.run_cli("--export-plan", str(source), str(destination))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("brak zależności 'missing'", result.stderr)
+        self.assertFalse(destination.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
