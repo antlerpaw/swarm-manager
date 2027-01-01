@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import dependency_report, simulate, validate_plan
+from swarm_manager import critical_path_report, dependency_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -183,6 +183,46 @@ class SwarmManagerCliTests(unittest.TestCase):
             {"id": "b", "agent": "y", "depends_on": ["a"]},
         ]})
         self.assertTrue(any("cykl" in error for error in cycle))
+
+    def test_critical_path_report_calculates_slack_and_multiple_critical_branches(self):
+        plan = {"tasks": [
+            {"id": "start", "agent": "x", "duration": 2},
+            {"id": "long-a", "agent": "x", "duration": 3, "depends_on": ["start"]},
+            {"id": "long-b", "agent": "x", "duration": 3, "depends_on": ["start"]},
+            {"id": "short", "agent": "x", "duration": 1, "depends_on": ["start"]},
+            {"id": "finish", "agent": "x", "duration": 2, "depends_on": ["long-a", "long-b", "short"]},
+        ]}
+        report, errors = critical_path_report(plan)
+        self.assertEqual(errors, [])
+        self.assertEqual(report[0], "Ścieżka krytyczna: 7 jednostek.")
+        self.assertIn("Ścieżka 1: start → long-a → finish", report)
+        self.assertIn("Ścieżka 2: start → long-b → finish", report)
+        self.assertIn("Zadanie short: czas 1, ES 2, EF 3, LS 4, LF 5, zapas 2.", report)
+        self.assertIn("Zadanie finish: czas 2, ES 5, EF 7, LS 5, LF 7, zapas 0.", report)
+
+    def test_critical_path_defaults_duration_and_rejects_invalid_duration(self):
+        report, errors = critical_path_report({"tasks": [
+            {"id": "a", "agent": "x"}, {"id": "b", "agent": "y", "depends_on": ["a"]},
+        ]})
+        self.assertEqual(errors, [])
+        self.assertEqual(report[0], "Ścieżka krytyczna: 2 jednostek.")
+        for duration in [0, -1, True, "2"]:
+            with self.subTest(duration=duration):
+                _, errors = critical_path_report({"tasks": [{"id": "a", "agent": "x", "duration": duration}]})
+                self.assertTrue(any("'duration' musi być dodatnią liczbą" in error for error in errors))
+
+    def test_critical_path_cli(self):
+        plan = {"tasks": [
+            {"id": "build", "agent": "x", "duration": 3},
+            {"id": "ship", "agent": "y", "duration": 2, "depends_on": ["build"]},
+        ]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            result = self.run_cli("--critical-path", str(path))
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Ścieżka krytyczna: 5 jednostek.", result.stdout)
+        self.assertIn("Zadanie ship: czas 2, ES 3, EF 5, LS 3, LF 5, zapas 0.", result.stdout)
 
     def test_validate_plan_cli(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -17,6 +17,8 @@ as formatted JSON with
 
 Inspect the dependency graph with `python3 swarm_manager.py --dependencies
 plan.json`. The report includes missing dependencies and cycles, followed by a
-stable topological order and dependency waves. The `sz.html` page also includes
-a local JSON file viewer for the same graph report; selected files stay in the
-browser.
+stable topological order and dependency waves. Use `--critical-path plan.json`
+to calculate the longest dependency chain, project duration, early/late start
+and finish times, and slack per task. Task `duration` is a positive number and
+defaults to 1. The `sz.html` page offers both reports locally; selected files
+stay in the browser.

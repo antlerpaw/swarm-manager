@@ -6,8 +6,9 @@
 <nav><a href="./">EN/PL</a><a href="sz.txt">SZ.txt</a><a href="https://antlerpaw.github.io/pawsnap-hub/cipher.html">SZ</a></nav>
 <h1>c:SM SZ</h1>
 <section style="max-width:760px;margin:24px auto;padding:16px;border:1px solid #30363d;border-radius:8px">
-<h2>Plan dependencies</h2>
-<p>Choose a plan JSON file to inspect dependency links, missing IDs, cycles, topological order, and execution waves. The file stays in this browser.</p>
+<h2>Plan report</h2>
+<p>Choose a report and a plan JSON file. Plans can include a positive numeric duration per task; it defaults to 1. The file stays in this browser.</p>
+<label>Report <select id="report-kind"><option value="dependencies">Dependencies and waves</option><option value="critical">Critical path and slack</option></select></label>
 <input id="plan-file" type="file" accept="application/json,.json">
 <pre id="plan-report" aria-live="polite">Choose a JSON plan file.</pre>
 </section>
@@ -32,6 +33,7 @@ picker.addEventListener('change', async () => {
     plan.tasks.forEach((task, index) => {
       if (!task || typeof task !== 'object' || typeof task.id !== 'string' || !task.id.trim()) throw new Error(`tasks[${index}]: task id must be non-empty text.`);
       if (ids.has(task.id)) throw new Error(`Duplicate task id '${task.id}'.`);
+      if (task.duration !== undefined && (typeof task.duration !== 'number' || !Number.isFinite(task.duration) || task.duration <= 0)) throw new Error(`Task '${task.id}': duration must be a positive number.`);
       ids.set(task.id, task);
     });
     const errors = [], indegree = new Map(), children = new Map([...ids.keys()].map(id => [id, []]));
@@ -58,9 +60,27 @@ picker.addEventListener('change', async () => {
     if (order.length !== ids.size) throw new Error(`Dependency cycle detected among: ${[...ids.keys()].filter(id => !order.includes(id)).sort().join(', ')}.`);
     const waves = new Map();
     for (const id of order) { const level = levels.get(id); if (!waves.has(level)) waves.set(level, []); waves.get(level).push(id); }
-    output.textContent = [`Dependencies: ${ids.size} tasks, ${[...ids.values()].reduce((n, task) => n + (task.depends_on?.length ?? 0), 0)} links, ${waves.size} waves.`, `Topological order: ${order.join(' → ')}`, ...[...waves].map(([level, tasks]) => `Wave ${level}: ${tasks.join(', ')}`)].join('\n');
+    if (document.getElementById('report-kind').value === 'critical') {
+      const es = new Map(), ef = new Map(), ls = new Map(), lf = new Map();
+      const duration = id => ids.get(id).duration ?? 1;
+      for (const id of order) { es.set(id, Math.max(0, ...(ids.get(id).depends_on ?? []).map(dep => ef.get(dep)))); ef.set(id, es.get(id) + duration(id)); }
+      const project = Math.max(...ef.values());
+      for (const id of [...order].reverse()) { lf.set(id, Math.min(project, ...children.get(id).map(child => ls.get(child)))); ls.set(id, lf.get(id) - duration(id)); }
+      const slack = id => ls.get(id) - es.get(id);
+      const criticalChildren = id => children.get(id).filter(child => slack(child) === 0);
+      const starts = order.filter(id => slack(id) === 0 && !(ids.get(id).depends_on ?? []).some(dep => slack(dep) === 0));
+      const paths = [];
+      const visit = (id, path) => { const next = [...path, id], nextChildren = criticalChildren(id); if (!nextChildren.length) { if (ef.get(id) === project) paths.push(next); } else nextChildren.forEach(child => visit(child, next)); };
+      starts.forEach(id => visit(id, []));
+      const lines = [`Ścieżka krytyczna: ${project} jednostek.`, ...paths.map((path, index) => `Ścieżka ${index + 1}: ${path.join(' → ')}`)];
+      for (const id of order) lines.push(`Zadanie ${id}: czas ${duration(id)}, ES ${es.get(id)}, EF ${ef.get(id)}, LS ${ls.get(id)}, LF ${lf.get(id)}, zapas ${slack(id)}.`);
+      output.textContent = lines.join('\n');
+    } else {
+      output.textContent = [`Dependencies: ${ids.size} tasks, ${[...ids.values()].reduce((n, task) => n + (task.depends_on?.length ?? 0), 0)} links, ${waves.size} waves.`, `Topological order: ${order.join(' → ')}`, ...[...waves].map(([level, tasks]) => `Wave ${level}: ${tasks.join(', ')}`)].join('\n');
+    }
   } catch (error) { output.textContent = `Invalid plan: ${error.message}`; }
 });
+document.getElementById('report-kind').addEventListener('change', () => { if (picker.files[0]) picker.dispatchEvent(new Event('change')); });
 </script>
 
 </body></html>

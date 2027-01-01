@@ -28,7 +28,8 @@ TASKS = {
 def validate_plan(plan: object) -> tuple[list[str], list[str]]:
     """Validate a declarative task plan and return a dry-run order and errors.
 
-    Each task has an id, agent, resource list, and optional ``depends_on`` ids.
+    Each task has an id, agent, resource list, optional positive ``duration``
+    (default 1), and optional ``depends_on`` ids.
     Resources are exclusive within a wave; dependencies determine the earliest
     wave in which a task can run.
     """
@@ -44,10 +45,13 @@ def validate_plan(plan: object) -> tuple[list[str], list[str]]:
         if not isinstance(task, dict):
             errors.append(f"{where}: oczekiwano obiektu zadania.")
             continue
-        if set(task) - {"id", "agent", "resources", "depends_on"}:
-            errors.append(f"{where}: nieznane pola: {', '.join(sorted(set(task) - {'id', 'agent', 'resources', 'depends_on'}))}.")
+        if set(task) - {"id", "agent", "resources", "depends_on", "duration"}:
+            errors.append(f"{where}: nieznane pola: {', '.join(sorted(set(task) - {'id', 'agent', 'resources', 'depends_on', 'duration'}))}.")
         task_id, agent = task.get("id"), task.get("agent")
         resources, deps = task.get("resources", []), task.get("depends_on", [])
+        duration = task.get("duration", 1)
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or duration <= 0:
+            errors.append(f"Zadanie '{task_id}': 'duration' musi być dodatnią liczbą.")
         if not isinstance(task_id, str) or not task_id.strip():
             errors.append(f"{where}: 'id' musi być niepustym tekstem.")
             continue
@@ -64,7 +68,7 @@ def validate_plan(plan: object) -> tuple[list[str], list[str]]:
         if not isinstance(deps, list) or any(not isinstance(d, str) for d in deps):
             errors.append(f"Zadanie '{task_id}': 'depends_on' musi być listą id.")
             deps = []
-        by_id[task_id] = {"agent": agent, "resources": resources, "depends_on": deps}
+        by_id[task_id] = {"agent": agent, "resources": resources, "depends_on": deps, "duration": duration}
 
     for task_id, task in by_id.items():
         for dep in task["depends_on"]:
@@ -147,6 +151,71 @@ def dependency_report(plan: object) -> tuple[list[str], list[str]]:
     report.extend(f"Fala {level}: " + ", ".join(waves[level]) for level in sorted(waves))
     links = sum(len(task.get("depends_on", [])) for task in by_id.values())
     report.insert(0, f"Zależności: {len(by_id)} zadań, {links} połączeń, {len(waves)} fal.")
+    return report, []
+
+
+def critical_path_report(plan: object) -> tuple[list[str], list[str]]:
+    """Calculate a deterministic CPM report; durations default to one unit."""
+    _, errors = validate_plan(plan)
+    if errors:
+        return [], errors
+    by_id = {task["id"]: task for task in plan["tasks"]}
+    children: dict[str, list[str]] = defaultdict(list)
+    indegree = {task_id: len(task.get("depends_on", [])) for task_id, task in by_id.items()}
+    for task_id, task in by_id.items():
+        for dependency in task.get("depends_on", []):
+            children[dependency].append(task_id)
+    ready = sorted(task_id for task_id, count in indegree.items() if count == 0)
+    order: list[str] = []
+    earliest_start: dict[str, int | float] = {}
+    earliest_finish: dict[str, int | float] = {}
+    while ready:
+        task_id = ready.pop(0)
+        task = by_id[task_id]
+        earliest_start[task_id] = max((earliest_finish[dep] for dep in task.get("depends_on", [])), default=0)
+        earliest_finish[task_id] = earliest_start[task_id] + task.get("duration", 1)
+        order.append(task_id)
+        for child in sorted(children[task_id]):
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                ready.append(child)
+                ready.sort()
+    if len(order) != len(by_id):
+        return [], ["Wykryto cykl zależności między zadaniami."]
+    project_duration = max(earliest_finish.values())
+    latest_finish: dict[str, int | float] = {}
+    latest_start: dict[str, int | float] = {}
+    for task_id in reversed(order):
+        latest_finish[task_id] = min((latest_start[child] for child in children[task_id]), default=project_duration)
+        latest_start[task_id] = latest_finish[task_id] - by_id[task_id].get("duration", 1)
+    slack = {task_id: latest_start[task_id] - earliest_start[task_id] for task_id in order}
+    critical = [task_id for task_id in order if slack[task_id] == 0]
+    critical_children = {
+        task_id: [child for child in children[task_id] if slack[child] == 0]
+        for task_id in critical
+    }
+    critical_starts = [task_id for task_id in critical if not any(slack[dep] == 0 for dep in by_id[task_id].get("depends_on", []))]
+    paths: list[list[str]] = []
+    def collect_paths(task_id: str, prefix: list[str]) -> None:
+        path = prefix + [task_id]
+        if not critical_children[task_id]:
+            if earliest_finish[task_id] == project_duration:
+                paths.append(path)
+            return
+        for child in critical_children[task_id]:
+            collect_paths(child, path)
+    for task_id in critical_starts:
+        collect_paths(task_id, [])
+    fmt = lambda value: str(int(value)) if value == int(value) else str(value)
+    report = [f"Ścieżka krytyczna: {project_duration} jednostek."]
+    report.extend(f"Ścieżka {index}: " + " → ".join(path) for index, path in enumerate(paths, 1))
+    report.extend(
+        f"Zadanie {task_id}: czas {fmt(by_id[task_id].get('duration', 1))}, "
+        f"ES {fmt(earliest_start[task_id])}, EF {fmt(earliest_finish[task_id])}, "
+        f"LS {fmt(latest_start[task_id])}, LF {fmt(latest_finish[task_id])}, "
+        f"zapas {fmt(slack[task_id])}."
+        for task_id in order
+    )
     return report, []
 
 
@@ -275,6 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", metavar="PLIK", help="opcjonalny plik konfiguracji JSON")
     parser.add_argument("--validate-plan", metavar="PLIK", help="waliduje plan zadań JSON i drukuje dry-run")
     parser.add_argument("--dependencies", metavar="PLIK", help="raportuje zależności, cykle i kolejność topologiczną")
+    parser.add_argument("--critical-path", metavar="PLIK", help="raportuje ścieżkę krytyczną i zapas zadań")
     parser.add_argument("--export-plan", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="waliduje i zapisuje plan jako sformatowany JSON")
     options = parser.parse_args(argv)
     if options.export_plan:
@@ -303,6 +373,18 @@ def main(argv: list[str] | None = None) -> int:
         try:
             plan = read_plan(options.dependencies)
             report, errors = dependency_report(plan)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
+    if options.critical_path:
+        try:
+            plan = read_plan(options.critical_path)
+            report, errors = critical_path_report(plan)
         except ValueError as exc:
             print(f"Błąd planu: {exc}", file=sys.stderr)
             return 2
