@@ -115,6 +115,41 @@ def validate_plan(plan: object) -> tuple[list[str], list[str]]:
     return report, errors
 
 
+def dependency_report(plan: object) -> tuple[list[str], list[str]]:
+    """Return a deterministic dependency graph report and validation errors."""
+    _, errors = validate_plan(plan)
+    if errors:
+        return [], errors
+    by_id = {task["id"]: task for task in plan["tasks"]}
+    indegree = {task_id: len(task.get("depends_on", [])) for task_id, task in by_id.items()}
+    dependents: dict[str, list[str]] = defaultdict(list)
+    for task_id, task in by_id.items():
+        for dependency in task.get("depends_on", []):
+            dependents[dependency].append(task_id)
+    ready = sorted(task_id for task_id, count in indegree.items() if count == 0)
+    order: list[str] = []
+    levels: dict[str, int] = {}
+    while ready:
+        task_id = ready.pop(0)
+        order.append(task_id)
+        levels[task_id] = 1 + max((levels[dep] for dep in by_id[task_id].get("depends_on", [])), default=0)
+        for child in sorted(dependents[task_id]):
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                ready.append(child)
+                ready.sort()
+    if len(order) != len(by_id):
+        return [], ["Wykryto cykl zależności między zadaniami: " + ", ".join(sorted(set(by_id) - set(order))) + "."]
+    waves: dict[int, list[str]] = defaultdict(list)
+    for task_id in order:
+        waves[levels[task_id]].append(task_id)
+    report = ["Kolejność topologiczna: " + " → ".join(order)]
+    report.extend(f"Fala {level}: " + ", ".join(waves[level]) for level in sorted(waves))
+    links = sum(len(task.get("depends_on", [])) for task in by_id.values())
+    report.insert(0, f"Zależności: {len(by_id)} zadań, {links} połączeń, {len(waves)} fal.")
+    return report, []
+
+
 def read_plan(path: str) -> dict:
     """Load a plan file and reject malformed JSON with a concise message."""
     try:
@@ -239,6 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", action="store_true", help="pokazuje deterministyczny przebieg automatyczny")
     parser.add_argument("--config", metavar="PLIK", help="opcjonalny plik konfiguracji JSON")
     parser.add_argument("--validate-plan", metavar="PLIK", help="waliduje plan zadań JSON i drukuje dry-run")
+    parser.add_argument("--dependencies", metavar="PLIK", help="raportuje zależności, cykle i kolejność topologiczną")
     parser.add_argument("--export-plan", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="waliduje i zapisuje plan jako sformatowany JSON")
     options = parser.parse_args(argv)
     if options.export_plan:
@@ -255,6 +291,18 @@ def main(argv: list[str] | None = None) -> int:
         try:
             plan = read_plan(options.validate_plan)
             report, errors = validate_plan(plan)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
+    if options.dependencies:
+        try:
+            plan = read_plan(options.dependencies)
+            report, errors = dependency_report(plan)
         except ValueError as exc:
             print(f"Błąd planu: {exc}", file=sys.stderr)
             return 2

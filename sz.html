@@ -5,6 +5,12 @@
 </head><body>
 <nav><a href="./">EN/PL</a><a href="sz.txt">SZ.txt</a><a href="https://antlerpaw.github.io/pawsnap-hub/cipher.html">SZ</a></nav>
 <h1>c:SM SZ</h1>
+<section style="max-width:760px;margin:24px auto;padding:16px;border:1px solid #30363d;border-radius:8px">
+<h2>Plan dependencies</h2>
+<p>Choose a plan JSON file to inspect dependency links, missing IDs, cycles, topological order, and execution waves. The file stays in this browser.</p>
+<input id="plan-file" type="file" accept="application/json,.json">
+<pre id="plan-report" aria-live="polite">Choose a JSON plan file.</pre>
+</section>
 <pre>c:SM LV UI=0;OR
 c:SM K=Manage=Agents;Build=Frankensteins;OR
 c:SM LK swarm_manager.py
@@ -13,5 +19,48 @@ c:SM UI=README;index=0
 c:SM LK <a href="./">./</a>
 c:SM LK <a href="sz.txt">sz.txt</a>
 c!SZ LK <a href="https://antlerpaw.github.io/pawsnap-hub/cipher.html">https://antlerpaw.github.io/pawsnap-hub/cipher.html</a></pre>
+<script>
+const picker = document.getElementById('plan-file');
+const output = document.getElementById('plan-report');
+picker.addEventListener('change', async () => {
+  const file = picker.files[0];
+  if (!file) return;
+  try {
+    const plan = JSON.parse(await file.text());
+    if (!plan || !Array.isArray(plan.tasks) || plan.tasks.length === 0) throw new Error("'tasks' must be a non-empty list.");
+    const ids = new Map();
+    plan.tasks.forEach((task, index) => {
+      if (!task || typeof task !== 'object' || typeof task.id !== 'string' || !task.id.trim()) throw new Error(`tasks[${index}]: task id must be non-empty text.`);
+      if (ids.has(task.id)) throw new Error(`Duplicate task id '${task.id}'.`);
+      ids.set(task.id, task);
+    });
+    const errors = [], indegree = new Map(), children = new Map([...ids.keys()].map(id => [id, []]));
+    for (const [id, task] of ids) {
+      const deps = task.depends_on ?? [];
+      if (!Array.isArray(deps) || deps.some(dep => typeof dep !== 'string')) { errors.push(`Task '${id}': depends_on must be a list of IDs.`); continue; }
+      indegree.set(id, deps.length);
+      for (const dep of deps) {
+        if (!ids.has(dep)) errors.push(`Task '${id}': missing dependency '${dep}'.`);
+        else children.get(dep).push(id);
+      }
+    }
+    if (errors.length) throw new Error(errors.join('\n'));
+    let ready = [...ids.keys()].filter(id => indegree.get(id) === 0).sort();
+    const order = [], levels = new Map();
+    while (ready.length) {
+      const id = ready.shift(); order.push(id);
+      levels.set(id, 1 + Math.max(0, ...(ids.get(id).depends_on ?? []).map(dep => levels.get(dep))));
+      for (const child of children.get(id).sort()) {
+        indegree.set(child, indegree.get(child) - 1);
+        if (indegree.get(child) === 0) { ready.push(child); ready.sort(); }
+      }
+    }
+    if (order.length !== ids.size) throw new Error(`Dependency cycle detected among: ${[...ids.keys()].filter(id => !order.includes(id)).sort().join(', ')}.`);
+    const waves = new Map();
+    for (const id of order) { const level = levels.get(id); if (!waves.has(level)) waves.set(level, []); waves.get(level).push(id); }
+    output.textContent = [`Dependencies: ${ids.size} tasks, ${[...ids.values()].reduce((n, task) => n + (task.depends_on?.length ?? 0), 0)} links, ${waves.size} waves.`, `Topological order: ${order.join(' → ')}`, ...[...waves].map(([level, tasks]) => `Wave ${level}: ${tasks.join(', ')}`)].join('\n');
+  } catch (error) { output.textContent = `Invalid plan: ${error.message}`; }
+});
+</script>
 
 </body></html>

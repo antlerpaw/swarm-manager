@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import simulate, validate_plan
+from swarm_manager import dependency_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -158,6 +158,32 @@ class SwarmManagerCliTests(unittest.TestCase):
         _, errors = validate_plan({"tasks": []})
         self.assertTrue(errors)
 
+    def test_dependency_report_includes_stable_order_and_waves(self):
+        plan = {"tasks": [
+            {"id": "finish", "agent": "intern", "depends_on": ["tests", "docs"]},
+            {"id": "docs", "agent": "deer", "depends_on": ["build"]},
+            {"id": "tests", "agent": "cwel", "depends_on": ["build"]},
+            {"id": "build", "agent": "intern"},
+        ]}
+        report, errors = dependency_report(plan)
+        self.assertEqual(errors, [])
+        self.assertEqual(report, [
+            "Zależności: 4 zadań, 4 połączeń, 3 fal.",
+            "Kolejność topologiczna: build → docs → tests → finish",
+            "Fala 1: build",
+            "Fala 2: docs, tests",
+            "Fala 3: finish",
+        ])
+
+    def test_dependency_report_rejects_missing_ids_and_cycles(self):
+        _, missing = dependency_report({"tasks": [{"id": "a", "agent": "x", "depends_on": ["lost"]}]})
+        self.assertTrue(any("brak zależności 'lost'" in error for error in missing))
+        _, cycle = dependency_report({"tasks": [
+            {"id": "a", "agent": "x", "depends_on": ["b"]},
+            {"id": "b", "agent": "y", "depends_on": ["a"]},
+        ]})
+        self.assertTrue(any("cykl" in error for error in cycle))
+
     def test_validate_plan_cli(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "plan.json"
@@ -165,6 +191,19 @@ class SwarmManagerCliTests(unittest.TestCase):
             result = self.run_cli("--validate-plan", str(path))
         self.assertEqual(result.returncode, 0)
         self.assertIn("Fala 1: build", result.stdout)
+
+    def test_dependency_report_cli(self):
+        plan = {"tasks": [
+            {"id": "finish", "agent": "intern", "depends_on": ["build"]},
+            {"id": "build", "agent": "cwel"},
+        ]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            result = self.run_cli("--dependencies", str(path))
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Kolejność topologiczna: build → finish", result.stdout)
+        self.assertIn("Fala 2: finish", result.stdout)
 
     def test_export_plan_validates_and_round_trips_json(self):
         plan = {"tasks": [

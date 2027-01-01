@@ -14,3 +14,9 @@ Validate a task plan and print its scheduled waves with
 `python3 swarm_manager.py --validate-plan plan.json`. Export a validated plan
 as formatted JSON with
 `python3 swarm_manager.py --export-plan plan.json plan-export.json`.
+
+Inspect the dependency graph with `python3 swarm_manager.py --dependencies
+plan.json`. The report includes missing dependencies and cycles, followed by a
+stable topological order and dependency waves. The `sz.html` page also includes
+a local JSON file viewer for the same graph report; selected files stay in the
+browser.
