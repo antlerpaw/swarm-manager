@@ -8,6 +8,7 @@ import json
 import random
 import argparse
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 AGENTS = [
@@ -22,6 +23,96 @@ TASKS = {
     "4": ("document the monster", 4, -3),
     "5": ("coffee break", 0, -10),
 }
+
+
+def validate_plan(plan: object) -> tuple[list[str], list[str]]:
+    """Validate a declarative task plan and return a dry-run order and errors.
+
+    Each task has an id, agent, resource list, and optional ``depends_on`` ids.
+    Resources are exclusive within a wave; dependencies determine the earliest
+    wave in which a task can run.
+    """
+    errors: list[str] = []
+    if not isinstance(plan, dict) or set(plan) != {"tasks"}:
+        return [], ["Plan musi być obiektem zawierającym wyłącznie pole 'tasks'."]
+    tasks = plan["tasks"]
+    if not isinstance(tasks, list) or not tasks:
+        return [], ["Pole 'tasks' musi być niepustą listą."]
+    by_id: dict[str, dict] = {}
+    for index, task in enumerate(tasks):
+        where = f"tasks[{index}]"
+        if not isinstance(task, dict):
+            errors.append(f"{where}: oczekiwano obiektu zadania.")
+            continue
+        if set(task) - {"id", "agent", "resources", "depends_on"}:
+            errors.append(f"{where}: nieznane pola: {', '.join(sorted(set(task) - {'id', 'agent', 'resources', 'depends_on'}))}.")
+        task_id, agent = task.get("id"), task.get("agent")
+        resources, deps = task.get("resources", []), task.get("depends_on", [])
+        if not isinstance(task_id, str) or not task_id.strip():
+            errors.append(f"{where}: 'id' musi być niepustym tekstem.")
+            continue
+        if task_id in by_id:
+            errors.append(f"Zduplikowane id zadania '{task_id}'.")
+            continue
+        if not isinstance(agent, str) or not agent.strip():
+            errors.append(f"Zadanie '{task_id}': 'agent' musi być niepustym tekstem.")
+        if not isinstance(resources, list) or any(not isinstance(r, str) or not r.strip() for r in resources):
+            errors.append(f"Zadanie '{task_id}': 'resources' musi być listą niepustych tekstów.")
+            resources = []
+        if len(resources) != len(set(resources)):
+            errors.append(f"Zadanie '{task_id}': zasób występuje więcej niż raz.")
+        if not isinstance(deps, list) or any(not isinstance(d, str) for d in deps):
+            errors.append(f"Zadanie '{task_id}': 'depends_on' musi być listą id.")
+            deps = []
+        by_id[task_id] = {"agent": agent, "resources": resources, "depends_on": deps}
+
+    for task_id, task in by_id.items():
+        for dep in task["depends_on"]:
+            if dep not in by_id:
+                errors.append(f"Zadanie '{task_id}': brak zależności '{dep}'.")
+            elif dep == task_id:
+                errors.append(f"Zadanie '{task_id}': zależność od samego siebie tworzy cykl.")
+
+    # Check resource collisions among tasks that can begin immediately.
+    initial_owners: dict[str, str] = {}
+    for task_id, task in by_id.items():
+        if task["depends_on"]:
+            continue
+        for resource in task["resources"]:
+            if resource in initial_owners:
+                errors.append(f"Konflikt zasobu '{resource}' w tej samej fali: zadania '{initial_owners[resource]}' i '{task_id}'.")
+            else:
+                initial_owners[resource] = task_id
+
+    # Kahn-style scheduling: all ready tasks form one wave, with exclusive resources.
+    remaining = set(by_id)
+    completed: set[str] = set()
+    waves: list[list[str]] = []
+    while remaining:
+        ready = sorted(t for t in remaining if all(d in completed for d in by_id[t]["depends_on"] if d in by_id))
+        if not ready:
+            if not any("cykl" in e for e in errors):
+                errors.append("Wykryto cykl zależności między zadaniami.")
+            break
+        wave: list[str] = []
+        owners: dict[str, str] = {}
+        for task_id in ready:
+            conflicts = [(resource, owners[resource]) for resource in by_id[task_id]["resources"] if resource in owners]
+            if conflicts:
+                resource, other = conflicts[0]
+                errors.append(f"Konflikt zasobu '{resource}' w tej samej fali: zadania '{other}' i '{task_id}'.")
+                continue
+            wave.append(task_id)
+            for resource in by_id[task_id]["resources"]:
+                owners[resource] = task_id
+        if not wave:
+            break
+        waves.append(wave)
+        completed.update(wave)
+        remaining.difference_update(wave)
+    report = [f"Fala {i}: " + ", ".join(wave) for i, wave in enumerate(waves, 1)]
+    report.insert(0, f"Dry-run: {len(by_id)} zadań, {len(waves)} fal.")
+    return report, errors
 
 
 def mission_modifier(seed: str) -> tuple[str, int, int]:
@@ -110,6 +201,7 @@ def parse_config(path: str) -> tuple[str | None, bool]:
     if not isinstance(config, dict):
         raise ValueError("Konfiguracja JSON musi być obiektem.")
     unknown = set(config) - {"seed", "auto"}
+    unknown = set(config) - {"seed", "auto", "plan"}
     if unknown:
         raise ValueError(f"Nieznane pola konfiguracji: {', '.join(sorted(unknown))}.")
     seed = config.get("seed")
@@ -118,6 +210,10 @@ def parse_config(path: str) -> tuple[str | None, bool]:
     auto = config.get("auto", False)
     if not isinstance(auto, bool):
         raise ValueError("Pole 'auto' musi mieć wartość true albo false.")
+    if "plan" in config:
+        _, errors = validate_plan(config["plan"])
+        if errors:
+            raise ValueError("Plan zawiera błędy:\n- " + "\n- ".join(errors))
     return seed, auto
 
 
@@ -127,7 +223,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--auto", action="store_true", help="wybiera zadania automatycznie")
     parser.add_argument("--plan", action="store_true", help="pokazuje deterministyczny przebieg automatyczny")
     parser.add_argument("--config", metavar="PLIK", help="opcjonalny plik konfiguracji JSON")
+    parser.add_argument("--validate-plan", metavar="PLIK", help="waliduje plan zadań JSON i drukuje dry-run")
     options = parser.parse_args(argv)
+    if options.validate_plan:
+        try:
+            with Path(options.validate_plan).open("r", encoding="utf-8") as handle:
+                plan = json.load(handle)
+            report, errors = validate_plan(plan)
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            print(f"Błąd planu: nie można odczytać poprawnego JSON: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
     seed = options.seed or "2026-12-25"
     auto = options.auto or options.plan
     if options.config:

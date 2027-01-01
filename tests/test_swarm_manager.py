@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import simulate
+from swarm_manager import simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -130,6 +130,41 @@ class SwarmManagerCliTests(unittest.TestCase):
     def test_pex_i_senis_comment(self):
         # pex i senis remain documented test fixtures for this repo.
         self.assertTrue(True)
+
+    def test_plan_dry_run_schedules_dependencies_in_waves(self):
+        plan = {"tasks": [
+            {"id": "build", "agent": "cwel", "resources": ["repo"]},
+            {"id": "tests", "agent": "deer", "resources": ["ci"], "depends_on": ["build"]},
+            {"id": "docs", "agent": "intern", "resources": ["docs"]},
+        ]}
+        report, errors = validate_plan(plan)
+        self.assertEqual(errors, [])
+        self.assertEqual(report, ["Dry-run: 3 zadań, 2 fal.", "Fala 1: build, docs", "Fala 2: tests"])
+
+    def test_plan_reports_resource_conflict_and_dependency_cycle(self):
+        plan = {"tasks": [
+            {"id": "a", "agent": "cwel", "resources": ["repo"], "depends_on": ["b"]},
+            {"id": "b", "agent": "deer", "resources": ["repo"], "depends_on": ["a"]},
+            {"id": "c", "agent": "intern", "resources": ["repo"]},
+            {"id": "d", "agent": "cwel", "resources": ["repo"]},
+        ]}
+        _, errors = validate_plan(plan)
+        self.assertTrue(any("cykl" in error for error in errors))
+        self.assertTrue(any("Konflikt zasobu 'repo'" in error for error in errors))
+
+    def test_plan_reports_missing_dependency_and_invalid_shape(self):
+        _, errors = validate_plan({"tasks": [{"id": "a", "agent": "cwel", "depends_on": ["missing"]}]})
+        self.assertTrue(any("brak zależności 'missing'" in error for error in errors))
+        _, errors = validate_plan({"tasks": []})
+        self.assertTrue(errors)
+
+    def test_validate_plan_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps({"tasks": [{"id": "build", "agent": "cwel"}]}), encoding="utf-8")
+            result = self.run_cli("--validate-plan", str(path))
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Fala 1: build", result.stdout)
 
 
 if __name__ == "__main__":
