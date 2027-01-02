@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import schedule_snapshot_report, availability_report, critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, schedule_delay_report, workload_report, simulate, validate_plan
+from swarm_manager import compare_schedules, schedule_snapshot_report, availability_report, critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, schedule_delay_report, workload_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -312,6 +312,47 @@ class SwarmManagerCliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("brak zależności", result.stderr)
         self.assertTrue(schedule_snapshot_report(plan, True)[1])
+
+    def test_compare_schedules_reports_plan_and_cascading_time_changes(self):
+        old = {"tasks": [
+            {"id": "a", "agent": "x", "resources": ["repo"], "duration": 2},
+            {"id": "b", "agent": "y", "resources": ["repo"]},
+            {"id": "removed", "agent": "z"},
+        ]}
+        new = {"tasks": [
+            {"id": "a", "agent": "x", "resources": ["repo"], "duration": 3},
+            {"id": "b", "agent": "y", "resources": ["repo"], "depends_on": ["a"]},
+            {"id": "added", "agent": "z"},
+        ]}
+        report, errors = compare_schedules(old, new)
+        self.assertEqual(errors, [])
+        self.assertIn("Projekt: 3 → 4 jednostek (zmiana 1).", report)
+        self.assertIn("Zadanie b: start 2 → 3; koniec 3 → 4; zależności brak → a.", report)
+        self.assertTrue(any(line.startswith("Dodano zadanie added:") for line in report))
+        self.assertTrue(any(line.startswith("Usunięto zadanie removed:") for line in report))
+
+    def test_compare_schedules_ignores_list_order_and_reports_assignment_changes(self):
+        old = {"tasks": [{"id": "a", "agent": "x", "resources": ["r", "s"]}]}
+        equivalent = {"tasks": [{"id": "a", "agent": "x", "resources": ["s", "r"], "duration": 1}]}
+        self.assertIn("Brak zmian w zadaniach i harmonogramie.", compare_schedules(old, equivalent)[0])
+        changed = {"tasks": [{"id": "a", "agent": "y", "resources": ["s"]}]}
+        self.assertIn("Zadanie a: agent x → y; zasoby r, s → s.", compare_schedules(old, changed)[0])
+        self.assertTrue(compare_schedules(old, {"tasks": []})[1])
+
+    def test_compare_schedules_cli_and_invalid_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old = Path(directory) / "old.json"
+            new = Path(directory) / "new.json"
+            old.write_text(json.dumps({"tasks": [{"id": "a", "agent": "x"}]}), encoding="utf-8")
+            new.write_text(json.dumps({"tasks": [{"id": "a", "agent": "x", "duration": 2}]}), encoding="utf-8")
+            result = self.run_cli("--compare-schedules", str(old), str(new))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Projekt: 1 → 2 jednostek", result.stdout)
+            new.write_text(json.dumps({"tasks": [{"id": "a", "agent": "x", "depends_on": ["missing"]}]}), encoding="utf-8")
+            result = self.run_cli("--compare-schedules", str(old), str(new))
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("brak zależności", result.stderr)
 
     def test_availability_finds_initial_internal_and_final_gaps(self):
         plan = {"tasks": [

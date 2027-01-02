@@ -57,3 +57,10 @@ zakończone, trwające i oczekujące oraz zajętych i wolnych agentów i zasoby
 w podanej chwili harmonogramu. Zadanie trwa od początku włącznie do końca
 wyłącznie. Chwila musi być nieujemną, skończoną liczbą; można także sprawdzić
 stan po zakończeniu projektu. Raport opisuje plan, a nie rzeczywisty postęp.
+
+`python3 swarm_manager.py --compare-schedules stary.json nowy.json` porównuje
+dwie wersje planu: czas projektu, dodane i usunięte zadania oraz zmiany ich
+terminów, agentów, zasobów i zależności. Oba harmonogramy są liczone osobno
+tą samą heurystyką z uwzględnieniem wyłączności agentów i zasobów; przesunięcia
+mogą więc dotyczyć także zadań, których definicji nie zmieniono. Kolejność
+zasobów i zależności w pliku nie jest traktowana jako zmiana.

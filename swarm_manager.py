@@ -327,6 +327,44 @@ def resource_schedule_report(plan: object) -> tuple[list[str], list[str]]:
     return report, []
 
 
+def compare_schedules(old_plan: object, new_plan: object) -> tuple[list[str], list[str]]:
+    """Compare two independently scheduled plan versions by task ID."""
+    old_schedule, old_errors = resource_schedule(old_plan)
+    new_schedule, new_errors = resource_schedule(new_plan)
+    if old_errors or new_errors:
+        return [], ([f"Pierwszy plan: {error}" for error in old_errors] +
+                    [f"Drugi plan: {error}" for error in new_errors])
+    fmt = lambda value: str(int(value)) if value == int(value) else str(value)
+    old = {task["id"]: task for task in old_schedule["tasks"]}
+    new = {task["id"]: task for task in new_schedule["tasks"]}
+    old_input = {task["id"]: task for task in old_plan["tasks"]}
+    new_input = {task["id"]: task for task in new_plan["tasks"]}
+    report = [f"Projekt: {fmt(old_schedule['duration'])} → {fmt(new_schedule['duration'])} jednostek "
+              f"(zmiana {fmt(new_schedule['duration'] - old_schedule['duration'])})."]
+    for task_id in sorted(old.keys() | new.keys()):
+        if task_id not in old:
+            report.append(f"Dodano zadanie {task_id}: start {fmt(new[task_id]['start'])}, koniec {fmt(new[task_id]['finish'])}.")
+        elif task_id not in new:
+            report.append(f"Usunięto zadanie {task_id}: start {fmt(old[task_id]['start'])}, koniec {fmt(old[task_id]['finish'])}.")
+        else:
+            changes = []
+            for field, label in (("start", "start"), ("finish", "koniec")):
+                if old[task_id][field] != new[task_id][field]:
+                    changes.append(f"{label} {fmt(old[task_id][field])} → {fmt(new[task_id][field])}")
+            if old[task_id]["agent"] != new[task_id]["agent"]:
+                changes.append(f"agent {old[task_id]['agent']} → {new[task_id]['agent']}")
+            for field, label in (("resources", "zasoby"), ("depends_on", "zależności")):
+                before = sorted(set(old_input[task_id].get(field, [])))
+                after = sorted(set(new_input[task_id].get(field, [])))
+                if before != after:
+                    changes.append(f"{label} {', '.join(before) or 'brak'} → {', '.join(after) or 'brak'}")
+            if changes:
+                report.append(f"Zadanie {task_id}: " + "; ".join(changes) + ".")
+    if len(report) == 1:
+        report.append("Brak zmian w zadaniach i harmonogramie.")
+    return report, []
+
+
 def schedule_delay_report(plan: object, task_id: str, delay: object) -> tuple[list[str], list[str]]:
     """Replan after a task takes longer, including shared pex i senis resources."""
     before, errors = resource_schedule(plan)
@@ -557,6 +595,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate-plan", metavar="PLIK", help="waliduje plan zadań JSON i drukuje dry-run")
     parser.add_argument("--dependencies", metavar="PLIK", help="raportuje zależności, cykle i kolejność topologiczną")
     parser.add_argument("--critical-path", metavar="PLIK", help="raportuje ścieżkę krytyczną i zapas zadań")
+    parser.add_argument("--compare-schedules", nargs=2, metavar=("STARY", "NOWY"), help="porównuje dwie wersje planu i harmonogramu")
     parser.add_argument("--schedule", metavar="PLIK", help="układa zadania w czasie z wyłącznością agentów i zasobów")
     parser.add_argument("--workload", metavar="PLIK", help="pokazuje obciążenie agentów i zasobów")
     parser.add_argument("--snapshot", nargs=2, metavar=("PLIK", "CHWILA"), help="pokazuje stan harmonogramu w podanej chwili")
@@ -604,6 +643,19 @@ def main(argv: list[str] | None = None) -> int:
         try:
             plan = read_plan(options.critical_path)
             report, errors = critical_path_report(plan)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
+    if options.compare_schedules:
+        try:
+            old_plan = read_plan(options.compare_schedules[0], allow_resource_conflicts=True)
+            new_plan = read_plan(options.compare_schedules[1], allow_resource_conflicts=True)
+            report, errors = compare_schedules(old_plan, new_plan)
         except ValueError as exc:
             print(f"Błąd planu: {exc}", file=sys.stderr)
             return 2
