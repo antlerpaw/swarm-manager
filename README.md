@@ -40,3 +40,10 @@ bezczynność i wykorzystanie każdego agenta oraz zasobu w całym czasie projek
 czas projektu i listę zadań z początkiem, końcem, agentem i zasobami. Te trzy
 polecenia przyjmują plany ze współdzielonymi zasobami, ale odrzucają błędy
 struktury i zależności.
+
+`python3 swarm_manager.py --schedule-delay plan.json TASK_ID DNI` porównuje
+harmonogram przed i po wydłużeniu czasu wykonania zadania o podaną nieujemną,
+skończoną liczbę jednostek. Uwzględnia zależności, agentów i zasoby oraz
+pokazuje zmiany początku i końca zadań. Harmonogram jest wyliczany od nowa tą
+samą heurystyką, więc zadania mogą także przesunąć się na wcześniejszy termin;
+nie jest to symulacja stanu rozpoczętych już prac.

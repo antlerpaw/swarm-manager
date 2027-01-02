@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, workload_report, simulate, validate_plan
+from swarm_manager import critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, schedule_delay_report, workload_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -315,6 +315,44 @@ class SwarmManagerCliTests(unittest.TestCase):
             with self.subTest(duration=duration):
                 _, errors = resource_schedule({"tasks": [{"id": "a", "agent": "x", "duration": duration}]})
                 self.assertTrue(errors)
+
+    def test_schedule_delay_replans_shared_resources_and_dependencies(self):
+        plan = {"tasks": [
+            {"id": "a", "agent": "x", "resources": ["repo"], "duration": 2},
+            {"id": "b", "agent": "y", "resources": ["repo"], "duration": 1},
+            {"id": "c", "agent": "z", "depends_on": ["b"]},
+        ]}
+        original = json.dumps(plan, sort_keys=True)
+        report, errors = schedule_delay_report(plan, "a", 1.5)
+        self.assertEqual(errors, [])
+        self.assertIn("Projekt: 4 → 5.5 jednostek (zmiana 1.5).", report)
+        self.assertIn("Zadanie b: start 2 → 3.5, koniec 3 → 4.5.", report)
+        self.assertIn("Zadanie c: start 3 → 4.5, koniec 4 → 5.5.", report)
+        self.assertEqual(json.dumps(plan, sort_keys=True), original)
+
+    def test_schedule_delay_zero_and_invalid_inputs(self):
+        plan = {"tasks": [{"id": "a", "agent": "x"}]}
+        report, errors = schedule_delay_report(plan, "a", 0)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(report), 2)
+        self.assertTrue(schedule_delay_report(plan, "missing", 1)[1])
+        for value in [-1, True, "1", float("nan"), float("inf")]:
+            with self.subTest(value=value):
+                self.assertTrue(schedule_delay_report(plan, "a", value)[1])
+        self.assertTrue(schedule_delay_report({"tasks": [{"id": "a", "agent": "x", "depends_on": ["lost"]}]}, "a", 1)[1])
+
+    def test_schedule_delay_cli(self):
+        plan = {"tasks": [{"id": "a", "agent": "x", "resources": ["repo"]},
+                          {"id": "b", "agent": "y", "resources": ["repo"]}]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            result = self.run_cli("--schedule-delay", str(path), "a", "2")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Projekt: 2 → 4 jednostek", result.stdout)
+            invalid = self.run_cli("--schedule-delay", str(path), "a", "nan")
+            self.assertEqual(invalid.returncode, 2)
+            self.assertNotIn("Traceback", invalid.stderr)
 
     def test_delay_has_no_project_impact_when_parallel_task_has_slack(self):
         plan = {"tasks": [

@@ -327,6 +327,36 @@ def resource_schedule_report(plan: object) -> tuple[list[str], list[str]]:
     return report, []
 
 
+def schedule_delay_report(plan: object, task_id: str, delay: object) -> tuple[list[str], list[str]]:
+    """Replan after a task takes longer, including shared pex i senis resources."""
+    before, errors = resource_schedule(plan)
+    if errors:
+        return [], errors
+    if task_id not in {task["id"] for task in plan["tasks"]}:
+        return [], [f"Nieznane zadanie '{task_id}'."]
+    if (isinstance(delay, bool) or not isinstance(delay, (int, float))
+            or not math.isfinite(delay) or delay < 0):
+        return [], ["Opóźnienie musi być nieujemną skończoną liczbą."]
+    tasks = [dict(task) for task in plan["tasks"]]
+    for task in tasks:
+        if task["id"] == task_id:
+            task["duration"] = task.get("duration", 1) + delay
+    after, errors = resource_schedule({"tasks": tasks})
+    if errors:
+        return [], errors
+    old = {task["id"]: task for task in before["tasks"]}
+    new = {task["id"]: task for task in after["tasks"]}
+    fmt = lambda value: str(int(value)) if value == int(value) else str(value)
+    report = [f"Wydłużenie zadania {task_id}: {fmt(delay)} jednostek.",
+              f"Projekt: {fmt(before['duration'])} → {fmt(after['duration'])} jednostek "
+              f"(zmiana {fmt(after['duration'] - before['duration'])})."]
+    for key in sorted(old):
+        if (old[key]["start"], old[key]["finish"]) != (new[key]["start"], new[key]["finish"]):
+            report.append(f"Zadanie {key}: start {fmt(old[key]['start'])} → {fmt(new[key]['start'])}, "
+                          f"koniec {fmt(old[key]['finish'])} → {fmt(new[key]['finish'])}.")
+    return report, []
+
+
 def workload_report(plan: object) -> tuple[list[str], list[str]]:
     """Summarize occupied and idle time over the resource schedule."""
     schedule, errors = resource_schedule(plan)
@@ -478,6 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workload", metavar="PLIK", help="pokazuje obciążenie agentów i zasobów")
     parser.add_argument("--export-schedule", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="zapisuje harmonogram zasobów jako JSON")
     parser.add_argument("--delay", nargs=3, metavar=("PLIK", "ZADANIE", "DNI"), help="symuluje opóźnienie zadania")
+    parser.add_argument("--schedule-delay", nargs=3, metavar=("PLIK", "ZADANIE", "DNI"), help="symuluje wydłużenie zadania w harmonogramie zasobów")
     parser.add_argument("--export-plan", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="waliduje i zapisuje plan jako sformatowany JSON")
     options = parser.parse_args(argv)
     if options.export_plan:
@@ -555,6 +586,23 @@ def main(argv: list[str] | None = None) -> int:
         try:
             plan = read_plan(options.schedule, allow_resource_conflicts=True)
             report, errors = resource_schedule_report(plan)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
+    if options.schedule_delay:
+        source, task_id, raw_delay = options.schedule_delay
+        try:
+            plan = read_plan(source, allow_resource_conflicts=True)
+            try:
+                delay = float(raw_delay)
+            except ValueError:
+                delay = None
+            report, errors = schedule_delay_report(plan, task_id, delay)
         except ValueError as exc:
             print(f"Błąd planu: {exc}", file=sys.stderr)
             return 2
