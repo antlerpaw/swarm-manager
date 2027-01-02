@@ -5,6 +5,7 @@ Usage: swarm_manager.py [seed] [--auto] [--plan]
 """
 import hashlib
 import json
+import math
 import random
 import argparse
 import sys
@@ -50,7 +51,7 @@ def validate_plan(plan: object) -> tuple[list[str], list[str]]:
         task_id, agent = task.get("id"), task.get("agent")
         resources, deps = task.get("resources", []), task.get("depends_on", [])
         duration = task.get("duration", 1)
-        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or duration <= 0:
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
             errors.append(f"Zadanie '{task_id}': 'duration' musi być dodatnią liczbą.")
         if not isinstance(task_id, str) or not task_id.strip():
             errors.append(f"{where}: 'id' musi być niepustym tekstem.")
@@ -275,18 +276,18 @@ def delay_report(plan: object, task_id: str, days: object) -> tuple[list[str], l
     return report, []
 
 
-def resource_schedule_report(plan: object) -> tuple[list[str], list[str]]:
-    """Schedule tasks at the earliest feasible time with exclusive agents/resources."""
+def resource_schedule(plan: object) -> tuple[dict, list[str]]:
+    """Build a deterministic schedule with exclusive agents and resources."""
     _, errors = validate_plan(plan)
     # This report resolves collisions in time, so resource conflicts are inputs
     # to schedule rather than validation failures. Keep all structural errors.
     errors = [error for error in errors if not error.startswith("Konflikt zasobu ")]
     if errors:
-        return [], errors
+        return {}, errors
     by_id = {task["id"]: task for task in plan["tasks"]}
     remaining = set(by_id)
     finish: dict[str, int | float] = {}
-    reservations: list[tuple[int | float, int | float, str, str]] = []
+    reservations: list[tuple[int | float, int | float, tuple[str, str], str]] = []
     starts: dict[str, int | float] = {}
     while remaining:
         ready = sorted(task_id for task_id in remaining
@@ -294,7 +295,7 @@ def resource_schedule_report(plan: object) -> tuple[list[str], list[str]]:
         for task_id in ready:
             task = by_id[task_id]
             duration = task.get("duration", 1)
-            resources = set(task.get("resources", [])) | {f"agent:{task['agent']}"}
+            resources = {("zasób", name) for name in task.get("resources", [])} | {("agent", task["agent"])}
             start = max((finish[dep] for dep in task.get("depends_on", [])), default=0)
             while True:
                 conflicts = [(end, used) for begin, end, used, _ in reservations
@@ -306,16 +307,46 @@ def resource_schedule_report(plan: object) -> tuple[list[str], list[str]]:
             finish[task_id] = start + duration
             reservations.extend((start, finish[task_id], resource, task_id) for resource in resources)
             remaining.remove(task_id)
-    project = max(finish.values())
+    entries = [{"id": task_id, "agent": by_id[task_id]["agent"],
+                "resources": by_id[task_id].get("resources", []),
+                "start": starts[task_id], "finish": finish[task_id]}
+               for task_id in sorted(by_id, key=lambda item: (starts[item], item))]
+    return {"duration": max(finish.values()), "tasks": entries}, []
+
+
+def resource_schedule_report(plan: object) -> tuple[list[str], list[str]]:
+    """Format the resource schedule for the command line."""
+    schedule, errors = resource_schedule(plan)
+    if errors:
+        return [], errors
     fmt = lambda value: str(int(value)) if value == int(value) else str(value)
-    report = [f"Harmonogram zasobów: {len(by_id)} zadań, {fmt(project)} jednostek."]
-    report.extend(f"Zadanie {task_id}: start {fmt(starts[task_id])}, koniec {fmt(finish[task_id])}, "
-                  f"agent {by_id[task_id]['agent']}, zasoby {', '.join(by_id[task_id].get('resources', [])) or '—'}."
-                  for task_id in sorted(by_id, key=lambda item: (starts[item], item)))
+    report = [f"Harmonogram zasobów: {len(schedule['tasks'])} zadań, {fmt(schedule['duration'])} jednostek."]
+    report.extend(f"Zadanie {task['id']}: start {fmt(task['start'])}, koniec {fmt(task['finish'])}, "
+                  f"agent {task['agent']}, zasoby {', '.join(task['resources']) or '—'}."
+                  for task in schedule["tasks"])
     return report, []
 
 
-def read_plan(path: str) -> dict:
+def workload_report(plan: object) -> tuple[list[str], list[str]]:
+    """Summarize occupied and idle time over the resource schedule."""
+    schedule, errors = resource_schedule(plan)
+    if errors:
+        return [], errors
+    totals: dict[tuple[str, str], float] = defaultdict(float)
+    for task in schedule["tasks"]:
+        duration = task["finish"] - task["start"]
+        totals[("Agent", task["agent"])] += duration
+        for resource in task["resources"]:
+            totals[("Zasób", resource)] += duration
+    project = schedule["duration"]
+    fmt = lambda value: str(int(value)) if value == int(value) else str(value)
+    report = [f"Obciążenie w harmonogramie: {fmt(project)} jednostek."]
+    for (kind, name), busy in sorted(totals.items()):
+        report.append(f"{kind} {name}: praca {fmt(busy)}, bezczynność {fmt(project - busy)}, wykorzystanie {busy / project * 100:.1f}%.")
+    return report, []
+
+
+def read_plan(path: str, *, allow_resource_conflicts: bool = False) -> dict:
     """Load a plan file and reject malformed JSON with a concise message."""
     try:
         with Path(path).open("r", encoding="utf-8") as handle:
@@ -325,6 +356,8 @@ def read_plan(path: str) -> dict:
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Nieprawidłowy JSON w pliku planu '{path}': {exc}") from None
     _, errors = validate_plan(plan)
+    if allow_resource_conflicts:
+        errors = [error for error in errors if not error.startswith("Konflikt zasobu ")]
     if errors:
         raise ValueError("Plan zawiera błędy:\n- " + "\n- ".join(errors))
     return plan
@@ -442,6 +475,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dependencies", metavar="PLIK", help="raportuje zależności, cykle i kolejność topologiczną")
     parser.add_argument("--critical-path", metavar="PLIK", help="raportuje ścieżkę krytyczną i zapas zadań")
     parser.add_argument("--schedule", metavar="PLIK", help="układa zadania w czasie z wyłącznością agentów i zasobów")
+    parser.add_argument("--workload", metavar="PLIK", help="pokazuje obciążenie agentów i zasobów")
+    parser.add_argument("--export-schedule", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="zapisuje harmonogram zasobów jako JSON")
     parser.add_argument("--delay", nargs=3, metavar=("PLIK", "ZADANIE", "DNI"), help="symuluje opóźnienie zadania")
     parser.add_argument("--export-plan", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="waliduje i zapisuje plan jako sformatowany JSON")
     options = parser.parse_args(argv)
@@ -491,9 +526,34 @@ def main(argv: list[str] | None = None) -> int:
         for error in errors:
             print(f"BŁĄD: {error}", file=sys.stderr)
         return 2 if errors else 0
+    if options.export_schedule:
+        source, destination = options.export_schedule
+        try:
+            plan = read_plan(source, allow_resource_conflicts=True)
+            schedule, errors = resource_schedule(plan)
+            if errors:
+                raise ValueError("Plan zawiera błędy:\n- " + "\n- ".join(errors))
+            Path(destination).write_text(json.dumps(schedule, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except (ValueError, OSError) as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        print(f"Zapisano harmonogram do: {destination}")
+        return 0
+    if options.workload:
+        try:
+            plan = read_plan(options.workload, allow_resource_conflicts=True)
+            report, errors = workload_report(plan)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
     if options.schedule:
         try:
-            plan = read_plan(options.schedule)
+            plan = read_plan(options.schedule, allow_resource_conflicts=True)
             report, errors = resource_schedule_report(plan)
         except ValueError as exc:
             print(f"Błąd planu: {exc}", file=sys.stderr)

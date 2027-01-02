@@ -27,3 +27,16 @@ Simulate delaying one task with `python3 swarm_manager.py --delay plan.json
 TASK_ID DAYS`. The report compares start and finish times, lists moved tasks,
 shows the project extension, and includes the critical path for the delayed
 schedule. Delays must be nonnegative numbers.
+
+Planowanie zadań z wyłącznymi agentami i zasobami jest dostępne przez
+`python3 swarm_manager.py --schedule plan.json`. Zadania gotowe do wykonania
+są rozpatrywane w kolejności identyfikatorów i umieszczane w najwcześniejszym
+wolnym terminie; jest to deterministyczna heurystyka, bez gwarancji najkrótszego
+harmonogramu. Współdzielone zasoby i agenci powodują oczekiwanie zadań.
+
+`python3 swarm_manager.py --workload plan.json` pokazuje czas pracy,
+bezczynność i wykorzystanie każdego agenta oraz zasobu w całym czasie projektu.
+`python3 swarm_manager.py --export-schedule plan.json harmonogram.json` zapisuje
+czas projektu i listę zadań z początkiem, końcem, agentem i zasobami. Te trzy
+polecenia przyjmują plany ze współdzielonymi zasobami, ale odrzucają błędy
+struktury i zależności.

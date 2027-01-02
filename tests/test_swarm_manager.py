@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import critical_path_report, dependency_report, delay_report, resource_schedule_report, simulate, validate_plan
+from swarm_manager import critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, workload_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -251,6 +251,70 @@ class SwarmManagerCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("Harmonogram zasobów: 2 zadań, 3 jednostek.", result.stdout)
         self.assertIn("Zadanie ship: start 2, koniec 3", result.stdout)
+
+    def test_workload_accounts_for_waiting_and_separates_agent_names(self):
+        plan = {"tasks": [
+            {"id": "a", "agent": "x", "resources": ["agent:y"], "duration": 2},
+            {"id": "b", "agent": "y", "resources": ["agent:y"], "duration": 1},
+            {"id": "c", "agent": "y", "depends_on": ["a"], "duration": 1},
+        ]}
+        schedule, errors = resource_schedule(plan)
+        self.assertEqual(errors, [])
+        self.assertEqual(schedule["duration"], 4)
+        report, errors = workload_report(plan)
+        self.assertEqual(errors, [])
+        self.assertIn("Agent x: praca 2, bezczynność 2, wykorzystanie 50.0%.", report)
+        self.assertIn("Agent y: praca 2, bezczynność 2, wykorzystanie 50.0%.", report)
+        self.assertIn("Zasób agent:y: praca 3, bezczynność 1, wykorzystanie 75.0%.", report)
+
+    def test_schedule_agent_and_resource_names_do_not_collide(self):
+        schedule, errors = resource_schedule({"tasks": [
+            {"id": "a", "agent": "x", "resources": ["agent:y"]},
+            {"id": "b", "agent": "y"},
+        ]})
+        self.assertEqual(errors, [])
+        self.assertEqual([task["start"] for task in schedule["tasks"]], [0, 0])
+
+    def test_schedule_workload_and_export_cli_with_shared_resource(self):
+        plan = {"tasks": [
+            {"id": "a", "agent": "x", "resources": ["repo"], "duration": 2},
+            {"id": "b", "agent": "y", "resources": ["repo"], "duration": 1},
+        ]}
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "plan.json"
+            output = Path(directory) / "schedule.json"
+            source.write_text(json.dumps(plan), encoding="utf-8")
+            schedule = self.run_cli("--schedule", str(source))
+            workload = self.run_cli("--workload", str(source))
+            export = self.run_cli("--export-schedule", str(source), str(output))
+            self.assertEqual(schedule.returncode, 0, schedule.stderr)
+            self.assertIn("Zadanie b: start 2, koniec 3", schedule.stdout)
+            self.assertEqual(workload.returncode, 0, workload.stderr)
+            self.assertIn("Zasób repo: praca 3, bezczynność 0, wykorzystanie 100.0%.", workload.stdout)
+            self.assertEqual(export.returncode, 0, export.stderr)
+            saved = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(saved["duration"], 3)
+            self.assertEqual([(t["id"], t["start"], t["finish"]) for t in saved["tasks"]],
+                             [("a", 0, 2), ("b", 2, 3)])
+
+    def test_schedule_commands_reject_invalid_plan_without_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "plan.json"
+            output = Path(directory) / "schedule.json"
+            source.write_text(json.dumps({"tasks": [{"id": "a", "agent": "x", "depends_on": ["brak"]}]}), encoding="utf-8")
+            for args in [("--schedule", str(source)), ("--workload", str(source)),
+                         ("--export-schedule", str(source), str(output))]:
+                with self.subTest(args=args):
+                    result = self.run_cli(*args)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("brak zależności", result.stderr)
+                    self.assertFalse(output.exists())
+
+    def test_schedule_rejects_nonfinite_duration(self):
+        for duration in [float("nan"), float("inf"), float("-inf")]:
+            with self.subTest(duration=duration):
+                _, errors = resource_schedule({"tasks": [{"id": "a", "agent": "x", "duration": duration}]})
+                self.assertTrue(errors)
 
     def test_delay_has_no_project_impact_when_parallel_task_has_slack(self):
         plan = {"tasks": [
