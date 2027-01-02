@@ -402,6 +402,33 @@ def availability_report(plan: object) -> tuple[list[str], list[str]]:
     return report, []
 
 
+def schedule_snapshot_report(plan: object, moment: float) -> tuple[list[str], list[str]]:
+    """Report task and resource state at a point in the planned schedule."""
+    if isinstance(moment, bool) or not isinstance(moment, (int, float)) or not math.isfinite(moment) or moment < 0:
+        return [], ["Chwila musi być nieujemną, skończoną liczbą."]
+    schedule, errors = resource_schedule(plan)
+    if errors:
+        return [], errors
+    fmt = lambda value: str(int(value)) if value == int(value) else str(value)
+    states = {"Zakończone": [], "Trwające": [], "Oczekujące": []}
+    all_items = {"Agent": set(), "Zasób": set()}
+    busy = {"Agent": set(), "Zasób": set()}
+    for task in schedule["tasks"]:
+        state = "Zakończone" if task["finish"] <= moment else ("Trwające" if task["start"] <= moment else "Oczekujące")
+        states[state].append(task["id"])
+        all_items["Agent"].add(task["agent"])
+        all_items["Zasób"].update(task["resources"])
+        if state == "Trwające":
+            busy["Agent"].add(task["agent"])
+            busy["Zasób"].update(task["resources"])
+    report = [f"Stan harmonogramu w chwili {fmt(moment)} (koniec projektu {fmt(schedule['duration'])})."]
+    for state, ids in states.items():
+        report.append(f"{state}: {', '.join(sorted(ids)) or 'brak'}.")
+    for kind in ("Agent", "Zasób"):
+        report.append(f"{kind} — zajęte: {', '.join(sorted(busy[kind])) or 'brak'}; wolne: {', '.join(sorted(all_items[kind] - busy[kind])) or 'brak'}.")
+    return report, []
+
+
 def read_plan(path: str, *, allow_resource_conflicts: bool = False) -> dict:
     """Load a plan file and reject malformed JSON with a concise message."""
     try:
@@ -532,6 +559,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--critical-path", metavar="PLIK", help="raportuje ścieżkę krytyczną i zapas zadań")
     parser.add_argument("--schedule", metavar="PLIK", help="układa zadania w czasie z wyłącznością agentów i zasobów")
     parser.add_argument("--workload", metavar="PLIK", help="pokazuje obciążenie agentów i zasobów")
+    parser.add_argument("--snapshot", nargs=2, metavar=("PLIK", "CHWILA"), help="pokazuje stan harmonogramu w podanej chwili")
     parser.add_argument("--availability", metavar="PLIK", help="pokazuje wolne przedziały agentów i zasobów")
     parser.add_argument("--export-schedule", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="zapisuje harmonogram zasobów jako JSON")
     parser.add_argument("--delay", nargs=3, metavar=("PLIK", "ZADANIE", "DNI"), help="symuluje opóźnienie zadania")
@@ -597,6 +625,23 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"Zapisano harmonogram do: {destination}")
         return 0
+    if options.snapshot:
+        source, raw_moment = options.snapshot
+        try:
+            plan = read_plan(source, allow_resource_conflicts=True)
+            try:
+                moment = float(raw_moment)
+            except ValueError:
+                moment = None
+            report, errors = schedule_snapshot_report(plan, moment)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
     if options.availability:
         try:
             plan = read_plan(options.availability, allow_resource_conflicts=True)

@@ -51,3 +51,9 @@ skończoną liczbę jednostek. Uwzględnia zależności, agentów i zasoby oraz
 pokazuje zmiany początku i końca zadań. Harmonogram jest wyliczany od nowa tą
 samą heurystyką, więc zadania mogą także przesunąć się na wcześniejszy termin;
 nie jest to symulacja stanu rozpoczętych już prac.
+
+`python3 swarm_manager.py --snapshot plan.json CHWILA` pokazuje zadania
+zakończone, trwające i oczekujące oraz zajętych i wolnych agentów i zasoby
+w podanej chwili harmonogramu. Zadanie trwa od początku włącznie do końca
+wyłącznie. Chwila musi być nieujemną, skończoną liczbą; można także sprawdzić
+stan po zakończeniu projektu. Raport opisuje plan, a nie rzeczywisty postęp.

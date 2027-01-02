@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import availability_report, critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, schedule_delay_report, workload_report, simulate, validate_plan
+from swarm_manager import schedule_snapshot_report, availability_report, critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, schedule_delay_report, workload_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -274,6 +274,44 @@ class SwarmManagerCliTests(unittest.TestCase):
         ]})
         self.assertEqual(errors, [])
         self.assertEqual([task["start"] for task in schedule["tasks"]], [0, 0])
+
+    def test_snapshot_boundaries_and_shared_resources(self):
+        plan = {"tasks": [
+            {"id": "a", "agent": "x", "resources": ["repo"], "duration": 1.5},
+            {"id": "b", "agent": "y", "resources": ["repo"]},
+            {"id": "c", "agent": "z", "duration": 3},
+        ]}
+        report, errors = schedule_snapshot_report(plan, 1.5)
+        self.assertEqual(errors, [])
+        self.assertIn("Zakończone: a.", report)
+        self.assertIn("Trwające: b, c.", report)
+        self.assertIn("Agent — zajęte: y, z; wolne: x.", report)
+        self.assertIn("Zasób — zajęte: repo; wolne: brak.", report)
+        report, errors = schedule_snapshot_report(plan, 10)
+        self.assertEqual(errors, [])
+        self.assertIn("Zakończone: a, b, c.", report)
+        self.assertIn("Agent — zajęte: brak; wolne: x, y, z.", report)
+
+    def test_snapshot_cli_and_invalid_inputs(self):
+        plan = {"tasks": [{"id": "a", "agent": "x"},
+                          {"id": "b", "agent": "y", "depends_on": ["a"]}]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            result = self.run_cli("--snapshot", str(path), "0")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Trwające: a.", result.stdout)
+            self.assertIn("Oczekujące: b.", result.stdout)
+            for value in ("-1", "nan", "inf", "abc"):
+                result = self.run_cli("--snapshot", str(path), value)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("Traceback", result.stderr)
+            path.write_text(json.dumps({"tasks": [{"id": "a", "agent": "x", "depends_on": ["lost"]}]}), encoding="utf-8")
+            result = self.run_cli("--snapshot", str(path), "0")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("brak zależności", result.stderr)
+        self.assertTrue(schedule_snapshot_report(plan, True)[1])
 
     def test_availability_finds_initial_internal_and_final_gaps(self):
         plan = {"tasks": [
