@@ -9,7 +9,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swarm_manager import critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, schedule_delay_report, workload_report, simulate, validate_plan
+from swarm_manager import availability_report, critical_path_report, dependency_report, delay_report, resource_schedule_report, resource_schedule, schedule_delay_report, workload_report, simulate, validate_plan
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "swarm_manager.py"
@@ -274,6 +274,38 @@ class SwarmManagerCliTests(unittest.TestCase):
         ]})
         self.assertEqual(errors, [])
         self.assertEqual([task["start"] for task in schedule["tasks"]], [0, 0])
+
+    def test_availability_finds_initial_internal_and_final_gaps(self):
+        plan = {"tasks": [
+            {"id": "a", "agent": "x", "duration": 1.5, "resources": ["pex"]},
+            {"id": "b", "agent": "y", "duration": 2, "depends_on": ["a"]},
+            {"id": "c", "agent": "x", "duration": 1, "depends_on": ["b"], "resources": ["pex"]},
+            {"id": "d", "agent": "z", "duration": 6, "resources": ["senis"]},
+        ]}
+        report, errors = availability_report(plan)
+        self.assertEqual(errors, [])
+        self.assertIn("Agent x: wolne przedziały: 1.5–3.5, 4.5–6.", report)
+        self.assertIn("Agent y: wolne przedziały: 0–1.5, 3.5–6.", report)
+        self.assertIn("Agent z: wolne przedziały: brak.", report)
+        self.assertIn("Zasób pex: wolne przedziały: 1.5–3.5, 4.5–6.", report)
+        self.assertIn("Zasób senis: wolne przedziały: brak.", report)
+
+    def test_availability_cli_shared_resource_and_invalid_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps({"tasks": [
+                {"id": "a", "agent": "x", "resources": ["repo"]},
+                {"id": "b", "agent": "y", "resources": ["repo"]},
+            ]}), encoding="utf-8")
+            result = self.run_cli("--availability", str(path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Agent y: wolne przedziały: 0–1.", result.stdout)
+            self.assertIn("Zasób repo: wolne przedziały: brak.", result.stdout)
+            path.write_text(json.dumps({"tasks": [{"id": "a", "agent": "x", "depends_on": ["brak"]}]}), encoding="utf-8")
+            result = self.run_cli("--availability", str(path))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("brak zależności", result.stderr)
+            self.assertEqual(result.stdout, "")
 
     def test_schedule_workload_and_export_cli_with_shared_resource(self):
         plan = {"tasks": [

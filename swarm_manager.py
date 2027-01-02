@@ -376,6 +376,32 @@ def workload_report(plan: object) -> tuple[list[str], list[str]]:
     return report, []
 
 
+def availability_report(plan: object) -> tuple[list[str], list[str]]:
+    """List idle intervals within the resource schedule's project duration."""
+    schedule, errors = resource_schedule(plan)
+    if errors:
+        return [], errors
+    occupied: dict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
+    for task in schedule["tasks"]:
+        interval = (task["start"], task["finish"])
+        occupied[("Agent", task["agent"])].append(interval)
+        for resource in task["resources"]:
+            occupied[("Zasób", resource)].append(interval)
+    fmt = lambda value: str(int(value)) if value == int(value) else str(value)
+    report = [f"Dostępność w harmonogramie: 0–{fmt(schedule['duration'])} jednostek."]
+    for (kind, name), intervals in sorted(occupied.items()):
+        gaps = []
+        end = 0
+        for start, finish in sorted(intervals):
+            if start > end:
+                gaps.append(f"{fmt(end)}–{fmt(start)}")
+            end = max(end, finish)
+        if end < schedule["duration"]:
+            gaps.append(f"{fmt(end)}–{fmt(schedule['duration'])}")
+        report.append(f"{kind} {name}: wolne przedziały: {', '.join(gaps) if gaps else 'brak'}.")
+    return report, []
+
+
 def read_plan(path: str, *, allow_resource_conflicts: bool = False) -> dict:
     """Load a plan file and reject malformed JSON with a concise message."""
     try:
@@ -506,6 +532,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--critical-path", metavar="PLIK", help="raportuje ścieżkę krytyczną i zapas zadań")
     parser.add_argument("--schedule", metavar="PLIK", help="układa zadania w czasie z wyłącznością agentów i zasobów")
     parser.add_argument("--workload", metavar="PLIK", help="pokazuje obciążenie agentów i zasobów")
+    parser.add_argument("--availability", metavar="PLIK", help="pokazuje wolne przedziały agentów i zasobów")
     parser.add_argument("--export-schedule", nargs=2, metavar=("WEJŚCIE", "WYJŚCIE"), help="zapisuje harmonogram zasobów jako JSON")
     parser.add_argument("--delay", nargs=3, metavar=("PLIK", "ZADANIE", "DNI"), help="symuluje opóźnienie zadania")
     parser.add_argument("--schedule-delay", nargs=3, metavar=("PLIK", "ZADANIE", "DNI"), help="symuluje wydłużenie zadania w harmonogramie zasobów")
@@ -570,6 +597,18 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"Zapisano harmonogram do: {destination}")
         return 0
+    if options.availability:
+        try:
+            plan = read_plan(options.availability, allow_resource_conflicts=True)
+            report, errors = availability_report(plan)
+        except ValueError as exc:
+            print(f"Błąd planu: {exc}", file=sys.stderr)
+            return 2
+        for line in report:
+            print(line)
+        for error in errors:
+            print(f"BŁĄD: {error}", file=sys.stderr)
+        return 2 if errors else 0
     if options.workload:
         try:
             plan = read_plan(options.workload, allow_resource_conflicts=True)

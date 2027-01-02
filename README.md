@@ -36,6 +36,10 @@ harmonogramu. Współdzielone zasoby i agenci powodują oczekiwanie zadań.
 
 `python3 swarm_manager.py --workload plan.json` pokazuje czas pracy,
 bezczynność i wykorzystanie każdego agenta oraz zasobu w całym czasie projektu.
+`python3 swarm_manager.py --availability plan.json` wypisuje dla każdego
+agenta i zasobu wolne przedziały między początkiem a końcem projektu, w tym
+przerwy przed pierwszym i po ostatnim zadaniu. Stykające się zadania nie tworzą
+przerwy; raport obejmuje tylko agentów i zasoby występujące w planie.
 `python3 swarm_manager.py --export-schedule plan.json harmonogram.json` zapisuje
 czas projektu i listę zadań z początkiem, końcem, agentem i zasobami. Te trzy
 polecenia przyjmują plany ze współdzielonymi zasobami, ale odrzucają błędy
